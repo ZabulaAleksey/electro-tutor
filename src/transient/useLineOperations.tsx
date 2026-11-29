@@ -2,13 +2,13 @@ import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { svgPoint } from "../engineering/usePointerStroke";
 import type { CircuitBoardExtension } from "../circuit/CircuitEditor";
 import type { Drawing, Point } from "../circuit/drawing";
-import { archivedAnchors, archivedSelection, detachedTemplate } from "./circuit-archive";
+import { archivedAnchors, archivedLineEvents, archivedSelection, detachedTemplate } from "./circuit-archive";
 import { DEFAULT_NETWORK, type Network } from "./network";
 import { isTwoTerminal, placementTargets, type DetachedPart, type Placement, type Selection, type Tool } from "./network-edit";
 import { useLineInk } from "./useLineInk";
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const palette = ["line", "wire", "r", "l", "c", "diode", "source", "switch", "shunt"] as const;
+const specializedPalette = ["line", "diode", "switch"] as const;
 
 type Props = Parameters<typeof useLineInk>[0] & {
   onCommit: (next: Network, selection: Selection, previous?: Selection) => void;
@@ -42,24 +42,31 @@ function placementPoint(drawing: Drawing, model: Network, option: Placement): Po
 export function useLineOperations(props: Props): CircuitBoardExtension {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [repeat, setRepeat] = useState(false);
-  const [tool, setTool] = useState<Tool | null>(null);
+  const [archiveTool, setTool] = useState<Tool | null>(null);
+  const graphMounted = props.pointMounted === true;
+  const tool = graphMounted ? null : archiveTool;
   const [hint, setHint] = useState("");
   const [inspect, setInspect] = useState(false);
-  const [hover, setHover] = useState<{ client: Point; board: Point; kind: typeof palette[number] } | null>(null);
-  const [drag, setDrag] = useState<{ client: Point; board: Point | null; kind: typeof palette[number] } | null>(null);
-  const pointer = useRef<{ id: number; start: Point; kind: typeof palette[number]; moved: boolean } | null>(null);
+  const [hover, setHover] = useState<{ client: Point; board: Point; kind: typeof specializedPalette[number] } | null>(null);
+  const [drag, setDrag] = useState<{ client: Point; board: Point | null; kind: typeof specializedPalette[number] } | null>(null);
+  const pointer = useRef<{ id: number; start: Point; kind: typeof specializedPalette[number]; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const focusTarget = useRef(false);
   const t = (ru: string, uk: string) => props.language === "ru" ? ru : uk;
   const ink = useLineInk(props);
   const { model, empty, detached } = props;
+  const sharedDetached = detached.filter(({ id }) => graphMounted || !/^draft-\d+$/.test(id));
   const labels = {
     line: t("Линия передачи", "Лінія передачі"), wire: t("Провод", "Провід"),
     r: t("Резистор", "Резистор"), l: t("Индуктивность", "Індуктивність"),
     c: t("Конденсатор", "Конденсатор"), diode: t("Диод", "Діод"),
     source: t("Источник", "Джерело"), switch: t("Ключ", "Ключ"), shunt: t("Шунтирующий резистор", "Шунтувальний резистор"),
   };
+  function toolLabel(kind: typeof specializedPalette[number]) {
+    return kind === "switch" ? t("Разделить секцию ключом", "Розділити секцію ключем") : labels[kind];
+  }
   function arm(next: Tool, keyboard = false) {
+    if (graphMounted) return;
     focusTarget.current = keyboard;
     setTool(next);
     setPaletteOpen(false);
@@ -74,19 +81,23 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
     setHint("");
   }
   function options(active: Tool) {
-    return placementTargets(model, active).filter(option => !empty || active === "line" && option.kind === "end");
+    return placementTargets(model, active).filter(option => {
+      if (active === "line") return option.kind === "end" || !empty && !option.edit;
+      if (empty) return false;
+      return active !== "switch" || option.kind === "span";
+    });
   }
   const targets = tool ? options(tool) : [];
   function bridgeFrom(index: number) {
-    if (!tool) return arm({ bridgeFrom: index, wire: true });
+    if (!tool) return;
     if (typeof tool === "string" && isTwoTerminal(tool)) return arm({ bridgeFrom: index, part: tool });
     if (typeof tool === "object" && "relocate" in tool) return arm({ bridgeFrom: index, id: tool.relocate });
     if (typeof tool === "object" && "install" in tool && isTwoTerminal(tool.install.kind)) {
       return arm({ bridgeFrom: index, part: tool.install.kind, template: tool.install.template });
     }
   }
-  const firstTerminal = !tool || typeof tool === "string" && isTwoTerminal(tool) ||
-    typeof tool === "object" && ("relocate" in tool || "install" in tool && isTwoTerminal(tool.install.kind));
+  const firstTerminal = tool !== null && (tool === "diode" ||
+    typeof tool === "object" && ("relocate" in tool || "install" in tool && isTwoTerminal(tool.install.kind)));
   const targetPoint = (drawing: Drawing, option: Placement) =>
     placementPoint(drawing, model, option) ?? (empty ? { x: 270, y: 180 } : undefined);
   function closest(drawing: Drawing, choices: Placement[], at: Point) {
@@ -95,10 +106,11 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
       .filter(({ gap }) => gap <= 28).sort((a, b) => a.gap - b.gap)[0]?.option;
   }
   function drop(drawing: Drawing, active: Tool, at: Point) {
+    if (graphMounted) return;
     const option = empty && active === "line" ? options(active)[0] : closest(drawing, options(active), at);
     if (option?.edit) { activate(option, active); return; }
     if (option && !drag) { setHint(t("Выберите другой вывод.", "Оберіть інший вивід.")); return; }
-    if (!option && typeof active === "string" && active !== "shunt" && active !== "line" && active !== "open" && active !== "matched") {
+    if (!option && active === "diode") {
       let index = 1;
       while (detached.some(part => part.id === "draft-" + index)) index++;
       const id = "draft-" + index;
@@ -131,7 +143,7 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
     else cancel();
   }
   function activate(option: Placement, active = tool) {
-    if (!option.edit) return;
+    if (graphMounted || !option.edit) return;
     const target = option.edit.selection;
     if (target.kind === "load" && !target.id) {
       if ((model.load.children?.length || option.edit.model.events.length < model.events.length) &&
@@ -167,12 +179,19 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
   return {
     onStroke: ink.onStroke,
     placing: !!tool,
-    boardTool: true,
+    boardTool: !!tool,
+    pointMounted: graphMounted,
+    pointDetachedPlacement: true,
+    observedPointEndpoints: drawing => {
+      const scheduled = new Set(archivedLineEvents(drawing).map(event => event.target));
+      return drawing.topology.components.flatMap(part => scheduled.has(part.id) ? part.terminals : []);
+    },
+    detachedIds: sharedDetached.map(({ id }) => id),
     partClosed: props.onContactClosed,
     groundPart: id => id === model.load.id && !!props.layout["@ground-load"],
     onHover: (event, board) => {
       if (!board) { if (hover) setHover(null); return; }
-      const kind = palette.find(candidate => candidate === tool);
+      const kind = specializedPalette.find(candidate => candidate === tool);
       if (kind && event.pointerType === "mouse") setHover({ client: { x: event.clientX, y: event.clientY }, board, kind });
     },
     onCancel: () => { cancel(); ink.cancel(); setInspect(false); },
@@ -189,6 +208,8 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
       return {};
     },
     describePart: (id, drawing) => {
+      const detachedPart = sharedDetached.find(item => item.id === id);
+      if (detachedPart) return { "data-detached": detachedPart.kind };
       const selection = archivedSelection(drawing, id);
       if (selection?.kind === "source") return { "aria-label": labels.source };
       if (selection?.kind === "load" && selection.id === model.load.id) return { "aria-label": t("Нагрузка", "Навантаження") };
@@ -203,7 +224,7 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
     onSelect: (id, drawing) => {
       const selection = id ? archivedSelection(drawing, id) : null;
       if (selection?.kind === "line") props.onProbe(model.sections.findIndex(line => line.id === selection.id));
-      if (selection) {
+      if (selection && !graphMounted) {
         props.onSelect(selection.kind === "load" && selection.id === model.load.id ? { kind: "load" } : selection);
         setInspect(true);
       }
@@ -214,6 +235,7 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
       return true;
     },
     overlay: drawing => {
+      if (graphMounted) return ink.overlay?.(drawing);
       const board = drag?.board ?? hover?.board;
       const activeTarget = board ? closest(drawing, targets, board) : undefined;
       return <>
@@ -222,7 +244,7 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
         if (!point) return null;
         const first = typeof tool === "object" && tool && "bridgeFrom" in tool && tool.bridgeFrom === index;
         return <g key={id} className={first ? "network-first-terminal" : undefined} data-line-node={index}>
-          <circle className="network-junction" cx={point.x} cy={point.y} r="5" pointerEvents="none" />
+          <circle className="network-junction" cx={point.x} cy={point.y} r="5" opacity={tool || ink.active ? 1 : 0} pointerEvents="none" />
           {firstTerminal && !ink.active && <circle cx={point.x} cy={point.y} r="11" fill="transparent" data-line-start role="button" tabIndex={0}
             aria-label={t("Начать перемычку от узла ", "Почати перемичку від вузла ") + index}
             onClick={()=>bridgeFrom(index)}
@@ -245,7 +267,7 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
       })}
     </>;
     },
-    onCopy: (id, drawing, position) => {
+    onCopy: graphMounted ? undefined : (id, drawing, position) => {
       const part = drawing.topology.components.find(part => part.id === id);
       const template = part && detachedTemplate(part);
       if (!template) return false;
@@ -258,7 +280,7 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
       return true;
     },
     controls: drawing => {
-      const anchors = archivedAnchors(drawing);
+      if (graphMounted) return ink.controls(drawing);
       const floating = drag ?? hover;
       return <>
         <div className="circuit-toolbar circuit-line-tools" role="group" aria-label={t("Управление конструктором", "Керування конструктором")}>
@@ -267,7 +289,7 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
           </button>
           {paletteOpen && <label><input type="checkbox" checked={repeat} onChange={event => setRepeat(event.target.checked)} />
             {t("Добавлять несколько", "Додавати кілька")}</label>}
-          {paletteOpen && palette.map(kind => <button type="button" key={kind} data-network-tool={kind}
+          {paletteOpen && specializedPalette.map(kind => <button type="button" key={kind} data-network-tool={kind}
             onPointerDown={event => {
               if (event.button !== 0 || !event.isPrimary) return;
               suppressClick.current = false;
@@ -278,22 +300,20 @@ export function useLineOperations(props: Props): CircuitBoardExtension {
             onPointerUp={event => updateDrag(event, drawing, true)}
             onPointerCancel={cancel}
             onClick={event => { if (!suppressClick.current || event.detail === 0) arm(kind, event.detail === 0); }}>
-            {labels[kind]}
+            {toolLabel(kind)}
           </button>)}
           {floating && <div className="network-drag-ghost" aria-hidden="true"
-            style={{ left: floating.client.x, top: floating.client.y - 50 }}>{labels[floating.kind]}</div>}
+            style={{ left: floating.client.x, top: floating.client.y - 50 }}>{toolLabel(floating.kind)}</div>}
           {tool && <button type="button" onClick={cancel}>{t("Отменить размещение", "Скасувати розміщення")}</button>}
-          {!tool && anchors && <label>{t("Перемычка от узла", "Перемичка від вузла")} <select value="" onChange={event => {
-            if (event.target.value) arm({ bridgeFrom: Number(event.target.value), wire: true });
-          }}><option value="">—</option>{anchors.signal.map((id, index) => <option key={id} value={index}>{index}</option>)}</select></label>}
           {hint && <span role="status">{hint}</span>}
         </div>
         {ink.controls(drawing)}
       </>;
     },
-    inspector: (drawing, id) => {
+    inspector: graphMounted ? undefined : (drawing, id) => {
       const selection = id ? archivedSelection(drawing, id) : props.selection;
-      const part = selection?.kind === "detached" ? detached.find(item => item.id === selection.id) : undefined;
+      const part = selection?.kind === "detached" && !sharedDetached.some(item => item.id === selection.id)
+        ? detached.find(item => item.id === selection.id) : undefined;
       return <>
         {(id || selection) && <div className="circuit-toolbar">
           {part && <><button type="button" onClick={() => arm({ install: part })}>{t("Подключить", "Під’єднати")}</button>

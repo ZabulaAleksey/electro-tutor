@@ -81,7 +81,17 @@ test("runs a reduced free graph in the real Worker and restores measurements on 
   const acceptedRevision = await lab.getAttribute("data-model-revision");
   await importDrawing(graph(true));
   await calculate.click();
-  await expect(lab.getByRole("alert")).toContainText(/Начальные напряжения C или токи L не согласованы.*R1, R2/);
+  const issue = lab.getByRole("alert");
+  await expect(issue).toHaveAttribute("data-circuit-diagnostic", "graph-inductor-current-impulse");
+  await expect(issue).toHaveAttribute("data-circuit-diagnostic-phase", "t=0-");
+  await expect(issue).toContainText(/R1, R2.*скачка тока индуктивности.*импульса напряжения/);
+  await expect(issue).toContainText(/Фактическое значение 3\s*А, требуемое 0\s*А/);
+  const highlighted = editor.locator("[data-circuit-diagnostic-element]");
+  await expect(highlighted).toHaveCount(2);
+  await expect(highlighted.nth(0)).toHaveAttribute("data-component-id", "R1");
+  await expect(highlighted.nth(1)).toHaveAttribute("data-component-id", "R2");
+  await issue.getByRole("button", { name: "Найти на схеме", exact: true }).click();
+  await expect(highlighted.first()).toBeFocused();
   await expect(lab).toHaveAttribute("data-model-revision", acceptedRevision!);
   await expect(lab).toHaveAttribute("data-calculation-ready", "true");
 });

@@ -116,6 +116,7 @@ export function removeSteadyPart(previous: SteadyExperiment, id: string): Steady
   const topology = removeDevicePreservingNets(circuit.topology, id);
   const next = parseTopologyLabDocument(JSON.stringify({
     ...circuit, topology,
+    equivalents: circuit.equivalents?.filter(item => item.componentId !== id),
     observedEndpoints: circuit.observedEndpoints.filter(key => !removed.terminals.includes(key)),
     attachmentSides: circuit.attachmentSides.filter(hint => hint.componentId !== id),
   }));

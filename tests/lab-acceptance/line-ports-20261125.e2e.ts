@@ -1,9 +1,39 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { netlist } from "../../src/circuit/topology";
+import type { TopologyLabDocument } from "../../src/circuit/topology-session";
 
 const prefix = (process.env.E2E_BASE_PATH ?? "/").replace(/\/$/, "");
 const route = (language: "ru" | "uk") => `${prefix}/${language}/interactive/transmission-line/experiment/`;
 const board = "[data-line-experiment-editor]:not([inert])";
 const archiveKey = "electrotutor:line-experiment:v1";
+
+const terminal = (editor: Locator, id: string) => editor.locator(`[data-line-connection-point][data-line-terminal="${id}"]`);
+
+async function showPoints(editor: Locator) {
+  const button = editor.locator("[data-line-show-points]");
+  if (await button.getAttribute("aria-pressed") !== "true") await button.click();
+}
+
+async function join(editor: Locator, from: string, to: string) {
+  await showPoints(editor);
+  await terminal(editor, from).click();
+  await terminal(editor, to).click();
+}
+
+async function breakWire(editor: Locator, id: string) {
+  await showPoints(editor);
+  const point = editor.locator(`[data-line-connection-point="wire:${id}"]`);
+  await point.click();
+  await point.press("Delete");
+}
+
+function readCircuit(page: Page) {
+  return page.evaluate(key => JSON.parse(localStorage.getItem(key)!).circuit as TopologyLabDocument, archiveKey);
+}
+
+async function shareNet(page: Page, a: string, b: string) {
+  return netlist((await readCircuit(page)).topology).some(net => net.includes(a) && net.includes(b));
+}
 
 async function setRange(control: Locator, value: number) {
   await control.evaluate((node, next) => {
@@ -27,27 +57,29 @@ test("EVAL-04 attaches source and load to separate physical port pairs at deskto
     await editor.screenshot({ path: info.outputPath(`physical-ports-${width}.png`), animations: "disabled" });
   }
   await editor.locator('[data-line-palette="l"]').click();
-  await editor.locator('[data-line-series-slot="W2"]').click();
+  await terminal(editor, "TL1:a").click();
+  await terminal(editor, "TL1:a").click();
   await editor.locator('[data-line-component="L1"]').click();
   await editor.getByRole("dialog").press("Delete");
-  const topology = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!).circuit.topology, archiveKey);
-  expect(topology.components.find((part: { id: string }) => part.id === "TL1").terminals)
+  await expect.poll(() => shareNet(page, "K1:b", "TL1:a")).toBe(false);
+  await join(editor, "K1:b", "TL1:a");
+  await expect.poll(() => shareNet(page, "K1:b", "TL1:a")).toBe(true);
+  const { topology } = await readCircuit(page);
+  expect(topology.components.find(part => part.id === "TL1")?.terminals)
     .toEqual(["TL1:a", "TL1:b", "TL1:return-in", "TL1:return-out"]);
   expect(topology.wires).toEqual(expect.arrayContaining([
-    { id: "W2", from: "K1:b", to: "TL1:a" },
     { id: "W3", from: "TL1:b", to: "C1:a" },
     { id: "W4", from: "C1:b", to: "TL1:return-out" },
     { id: "W5", from: "E1:b", to: "TL1:return-in" },
   ]));
   expect(topology.wires).toHaveLength(5);
-  await editor.locator("[data-line-wire-mode]").click();
-  await editor.locator('[data-line-wire-control="W4"]').click();
-  await editor.locator("[data-line-break-wire]").click();
+  await breakWire(editor, "W4");
   await expect(page.locator("[data-line-a-model-error]")).toHaveCount(0);
-  await expect(page.locator('[data-line-termination="open"]')).toHaveAttribute("aria-pressed", "true");
-  await editor.locator('[data-line-broken-wire="W4"]').click();
-  await editor.locator("[data-line-restore-wire]").click();
-  await expect(page.locator('[data-line-termination="open"]')).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => shareNet(page, "C1:b", "TL1:return-out")).toBe(false);
+  expect((await readCircuit(page)).brokenWires).toContainEqual({ id: "W4", from: "C1:b", to: "TL1:return-out" });
+  await join(editor, "C1:b", "TL1:return-out");
+  await expect.poll(() => shareNet(page, "C1:b", "TL1:return-out")).toBe(true);
+  expect((await readCircuit(page)).topology.wires).toContainEqual({ id: "W4", from: "C1:b", to: "TL1:return-out" });
 });
 
 test("EVAL-04 matched, short and open terminations reach the real worker and have exact wave limits", async ({ page }, info) => {
@@ -62,9 +94,20 @@ test("EVAL-04 matched, short and open terminations reach the real worker and hav
   for (const [mode, gamma, voltage, current] of [
     ["matched", 0, 12, .24], ["short", -1, 0, .48], ["open", 1, 24, 0],
   ] as const) {
-    await expect(page.locator(`[data-line-termination="${mode}"]`)).toBeVisible();
-    await page.locator(`[data-line-termination="${mode}"]`).click();
-    await expect(page.locator(`[data-line-termination="${mode}"]`)).toHaveAttribute("aria-pressed", "true");
+    if (mode === "matched") {
+      const match = page.locator('[data-line-termination="matched"]');
+      await match.click();
+      await expect(match).toHaveAttribute("aria-pressed", "true");
+    } else if (mode === "short") {
+      await join(editor, "TL1:b", "TL1:return-out");
+      await expect.poll(() => shareNet(page, "TL1:b", "TL1:return-out")).toBe(true);
+    } else {
+      const endpoints = ["TL1:b", "TL1:return-out"];
+      const short = (await readCircuit(page)).topology.wires.find(wire => endpoints.includes(wire.from) && endpoints.includes(wire.to));
+      expect(short).toBeDefined();
+      await breakWire(editor, short!.id);
+      await expect.poll(() => shareNet(page, "TL1:b", "TL1:return-out")).toBe(false);
+    }
     await expect(source).toHaveAttribute("transform", sourcePosition);
     await expect(line).toHaveAttribute("transform", linePosition);
     await editor.locator('[data-line-section="TL1"]').click();
@@ -81,12 +124,12 @@ test("EVAL-04 matched, short and open terminations reach the real worker and hav
     await expect(plot.locator("[data-line-a-plot]")).toHaveCount(4);
     await plot.locator("[data-line-a-back]").click();
     await editor.locator('[data-line-palette="l"]').click();
-    await expect(editor.locator('[data-line-series-slot="W2"]')).toBeVisible();
+    await expect(terminal(editor, "TL1:a")).toBeVisible();
     await editor.locator('[data-line-palette="l"]').click();
     await editor.screenshot({ path: info.outputPath(`${mode}.png`), animations: "disabled" });
   }
   await page.locator("[data-line-a-undo]").click();
-  await expect(page.locator('[data-line-termination="short"]')).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => shareNet(page, "TL1:b", "TL1:return-out")).toBe(true);
   await page.locator('[data-line-termination="matched"]').click();
   await expect(page.locator('[data-line-termination="matched"]')).toHaveAttribute("aria-pressed", "true");
   await expect(source).toHaveAttribute("transform", sourcePosition);
@@ -104,7 +147,7 @@ test("EVAL-04 agrees with the distortionless-loss characteristic and round-trip 
   await resistance.fill(String(distributedResistance));
   await resistance.press("Enter");
   await inspector.press("Escape");
-  await page.locator('[data-line-termination="open"]').click();
+  await breakWire(editor, "W4");
   await editor.locator('[data-line-section="TL1"]').click();
   await expect(plot).toHaveAttribute("data-calculation-ready", "true");
   await setRange(plot.locator("[data-line-a-position]"), 1e6);
@@ -126,4 +169,37 @@ test("EVAL-04 agrees with the distortionless-loss characteristic and round-trip 
   await expect(plot).toHaveAttribute("data-time-s", "0.011");
   expect(Number(await plot.getAttribute("data-wave-backward"))).toBeCloseTo(3, 8);
   await info.attach("loss-diagrams", { body: await plot.screenshot({ animations: "disabled" }), contentType: "image/png" });
+});
+
+test("EVAL-04 edits G-prime independently and runs distributed characteristics in the Worker", async ({ page }) => {
+  await page.goto(route("ru"));
+  const editor = page.locator(board);
+  await editor.locator('[data-line-component="TL1"]').click();
+  const inspector = editor.getByRole("dialog", { name: "TL1" });
+  await inspector.locator("summary").click();
+  const parameter = (key: string) => inspector.locator(`[data-line-parameter="${key}"]`);
+  await expect(parameter("conductanceSiemensM")).toHaveValue("0");
+  expect(Number(await parameter("inductanceHenryM").inputValue())).toBeCloseTo(50 / 2e8, 14);
+  expect(Number(await parameter("capacitanceFaradM").inputValue())).toBeCloseTo(1 / (50 * 2e8), 17);
+  for (const key of ["initialVoltageLeftV", "initialVoltageRightV", "initialCurrentLeftA", "initialCurrentRightA"]) {
+    await expect(parameter(key)).toHaveValue("0");
+  }
+
+  const conductance = 4e-8;
+  await parameter("conductanceSiemensM").fill(String(conductance));
+  await parameter("conductanceSiemensM").press("Enter");
+  await expect.poll(async () => (await readCircuit(page)).topology.components.find(part => part.id === "TL1")?.parameters.conductanceSiemensM)
+    .toBe(conductance);
+  const line = (await readCircuit(page)).topology.components.find(part => part.id === "TL1");
+  expect(line?.parameters.resistanceOhmM ?? 0).toBe(0);
+  await inspector.press("Escape");
+  await editor.locator('[data-line-section="TL1"]').click();
+  const plot = page.locator("[data-line-a-results]");
+  await expect(plot).toHaveAttribute("data-calculation-ready", "true", { timeout: 30_000 });
+  await expect(plot).toHaveAttribute("data-solver-method", "distributed-characteristics");
+  await setRange(plot.locator("[data-line-a-position]"), 1e6);
+  await setRange(plot.locator("[data-line-a-time]"), .00499);
+  await expect(plot).toHaveAttribute("data-u", "0");
+  await setRange(plot.locator("[data-line-a-time]"), .006);
+  await expect.poll(async () => Number(await plot.getAttribute("data-wave-forward"))).toBeGreaterThan(0);
 });

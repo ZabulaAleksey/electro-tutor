@@ -113,9 +113,12 @@ export function networkToCircuit(model: Network, layout: Layout = {}, detached: 
     ...(offS === undefined ? {} : { offS }),
   }, nodes[node], reference);
 
-  model.sections.forEach(({ id, ...parameters }, i) => {
+  model.sections.forEach(({ id, initialProfile, ...parameters }, i) => {
     const from = model.series?.find(contact => contact.from === i)?.to ?? i;
-    part(id, "line", parameters, nodes[from], nodes[i + 1]);
+    part(id, "line", { ...parameters, ...(initialProfile ? {
+      initialVoltageLeftV: initialProfile.voltageLeftV, initialVoltageRightV: initialProfile.voltageRightV,
+      initialCurrentLeftA: initialProfile.currentLeftA, initialCurrentRightA: initialProfile.currentRightA,
+    } : {}) }, nodes[from], nodes[i + 1]);
   });
   for (const link of [...model.series ?? [], ...model.branches ?? []]) {
     const [kind, parameters] = contactParameters(link);
@@ -441,6 +444,12 @@ export function archivedAnchors(drawing: Drawing): { signal: readonly string[]; 
   const binding = visibleBinding(drawing);
   if (!binding) return null;
   return { signal: binding.nodes.slice(0, binding.sections.length + 1), reference: binding.reference };
+}
+
+export function archivedLineEvents(drawing: Drawing): readonly ModelEvent[] {
+  const events = visibleBinding(drawing)?.events;
+  if (!Array.isArray(events)) return [];
+  return events;
 }
 
 export function preserveArchivedPositions(next: Drawing, before: Drawing): Drawing {

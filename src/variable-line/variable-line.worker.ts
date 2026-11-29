@@ -1,4 +1,6 @@
-import { VariableLineError, type VariableLineReply, type VariableLineRequest, type VariableLineResult } from "./contracts";
+import { makeCircuitDiagnostic } from "../circuit/diagnostic";
+import { VariableLineError, type VariableLineDiagnosticBindings,
+  type VariableLineReply, type VariableLineRequest, type VariableLineResult } from "./contracts";
 import { prepareVariableLine } from "./profiles";
 import { createVariableLineRun } from "./solver";
 
@@ -7,7 +9,8 @@ const worker = self as unknown as {
   postMessage: (reply: VariableLineReply, transfer?: Transferable[]) => void;
 };
 
-type Job = { requestId: number; run: ReturnType<typeof createVariableLineRun>; lastProgress: number };
+type Job = { requestId: number; run: ReturnType<typeof createVariableLineRun>; lastProgress: number;
+  diagnosticBindings?: VariableLineDiagnosticBindings };
 let active: Job | undefined;
 
 function transferResult(result: VariableLineResult): Transferable[] {
@@ -16,9 +19,19 @@ function transferResult(result: VariableLineResult): Transferable[] {
     .map(values => values.buffer as ArrayBuffer);
 }
 
-function reportFailure(requestId: number, error: unknown) {
-  const code = error instanceof VariableLineError ? error.code : "numerical-failure";
-  worker.postMessage({ type: "error", requestId, code });
+function reportFailure(requestId: number, error: unknown, bindings?: VariableLineDiagnosticBindings, timeS?: number) {
+  if (error instanceof VariableLineError) {
+    const { code, category, phase, severity, timeS, measured, expected, unit } = error.diagnostic;
+    const location = error.location === undefined ? undefined : bindings?.[error.location];
+    const diagnostic = location ? makeCircuitDiagnostic("variable-line", code, category, phase, {
+      severity, timeS, measured, expected, unit, ...location,
+    }) : error.diagnostic;
+    worker.postMessage({ type: "error", requestId, code: error.code, diagnostic });
+    return;
+  }
+  const diagnostic = makeCircuitDiagnostic("variable-line", "variable-worker-defect", "defect",
+    timeS === undefined ? "editing" : "integration", { timeS });
+  worker.postMessage({ type: "error", requestId, code: "numerical-failure", diagnostic });
 }
 
 function resume(job: Job) {
@@ -43,7 +56,7 @@ function resume(job: Job) {
     setTimeout(() => resume(job), 0);
   } catch (error) {
     active = undefined;
-    reportFailure(requestId, error);
+    reportFailure(requestId, error, job.diagnosticBindings, (run.completed + 1) * run.result.dtSeconds);
   }
 }
 
@@ -62,11 +75,11 @@ worker.onmessage = ({ data }) => {
   if (active) cancel(active);
   try {
     const run = createVariableLineRun(prepareVariableLine(data.input));
-    const job: Job = { requestId: data.requestId, run, lastProgress: -Infinity };
+    const job: Job = { requestId: data.requestId, run, lastProgress: -Infinity, diagnosticBindings: data.diagnosticBindings };
     active = job;
     worker.postMessage({ type: "progress", requestId: data.requestId, completed: 0, total: run.result.steps });
     setTimeout(() => resume(job), 0);
   } catch (error) {
-    reportFailure(data.requestId, error);
+    reportFailure(data.requestId, error, data.diagnosticBindings);
   }
 };

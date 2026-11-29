@@ -11,7 +11,8 @@ import "./SteadyExperimentResults.css";
 const copy = {
   ru: {
     results: "Эпюры и фазоры", position: "Координата x₀, м", section: "Секция",
-    impedanceGap: "На этой координате ток равен нулю. Импеданс и его фаза не определены.",
+    impedanceGap: "На этой координате ток равен нулю при ненулевом напряжении. Модуль импеданса бесконечен.",
+    unexcited: "Напряжение и ток равны нулю. По этим показаниям импеданс определить нельзя.",
     phaseGap: "Фаза нулевого импеданса не определена.",
     density: "Часть колебаний слишком частая для этой шкалы. Показания в точке x₀ рассчитаны напрямую.",
     range: "Фазоры для этой секции выходят за пределы численного диапазона.",
@@ -22,7 +23,8 @@ const copy = {
   },
   uk: {
     results: "Епюри та фазори", position: "Координата x₀, м", section: "Секція",
-    impedanceGap: "На цій координаті струм дорівнює нулю. Імпеданс і його фаза не визначені.",
+    impedanceGap: "У цій координаті струм дорівнює нулю за ненульової напруги. Модуль імпедансу нескінченний.",
+    unexcited: "Напруга і струм дорівнюють нулю. За цими показами імпеданс визначити неможливо.",
     phaseGap: "Фаза нульового імпедансу не визначена.",
     density: "Частина коливань надто швидка для цієї шкали. Покази в точці x₀ розраховано безпосередньо.",
     range: "Фазори для цієї секції виходять за межі числового діапазону.",
@@ -259,7 +261,8 @@ function SectionResults({ language, solution, section, xM, onPositionChange }: S
         <div><dt>arg Z</dt><dd>{phaseLabel(phase, language)}</dd></div>
         <div><dt>P</dt><dd>{value(selected.powerW, "W")}</dd></div>
       </dl>
-      {phase === null && <p role="status" data-steady-impedance-gap>{selected.impedanceOhm === null ? words.impedanceGap : words.phaseGap}</p>}
+      {phase === null && <p role="status" data-steady-impedance-gap>{selected.impedanceState === "unexcited"
+        ? words.unexcited : selected.impedanceState === "pole" ? words.impedanceGap : words.phaseGap}</p>}
       {impedance === null && selected.impedanceOhm !== null && <p role="status">{words.range}</p>}
       {series.limited && <p className="steady-experiment-density">{words.density}</p>}
     </header>

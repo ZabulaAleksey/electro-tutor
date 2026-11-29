@@ -62,3 +62,27 @@ it("moves from a reversed co-traced route to the connected split, not to an unre
 
   expect(lineJunctionPlacements(topology, layout)).toEqual([{ id: "R1:b", ...split }]);
 });
+
+it("marks a terminal that meets its connected rail without adding a lead bend", () => {
+  const topology: CircuitTopology = {
+    components: [
+      { id: "TL1", kind: "line", terminals: ["TL1:a", "TL1:b"], parameters: {} },
+      { id: "C1", kind: "c", terminals: ["C1:a", "C1:b"], parameters: {} },
+      { id: "R2", kind: "r", terminals: ["R2:a", "R2:b"], parameters: {} },
+    ],
+    junctions: [],
+    wires: [
+      { id: "W1", from: "TL1:b", to: "C1:a" },
+      { id: "W2", from: "TL1:b", to: "R2:a" },
+    ],
+  };
+  const lineEnd = { x: 150, y: 100 };
+  const capacitor = { x: 220, y: 100 };
+  const resistor = { x: 300, y: 100 };
+  const layout = {
+    endpoints: new Map([["TL1:b", lineEnd], ["C1:a", capacitor], ["C1:b", { x: 220, y: 204 }],
+      ["R2:a", resistor], ["R2:b", { x: 404, y: 100 }]]),
+    wires: [{ id: "W1", points: [lineEnd, capacitor] }, { id: "W2", points: [lineEnd, resistor] }],
+  };
+  expect(lineJunctionPlacements(topology, layout)).toEqual([{ id: "TL1:b", ...capacitor }]);
+});

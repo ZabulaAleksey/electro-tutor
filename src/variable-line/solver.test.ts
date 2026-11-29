@@ -1,6 +1,7 @@
+import { diagnosticOf } from "../circuit/diagnostic";
 import { describe, expect, it } from "vitest";
 import { type VariableLineInput, type VariableLineResult } from "./contracts";
-import { defaultCoaxProfile, prepareVariableLine } from "./profiles";
+import { defaultCoaxProfile, defaultVariableLineInput, prepareVariableLine } from "./profiles";
 import { createVariableLineRun } from "./solver";
 
 const matched: VariableLineInput = {
@@ -156,4 +157,20 @@ it("converges to the independently manufactured coax fields and includes modulat
     expect(Math.log2(errors[0][field] / errors[1][field])).toBeGreaterThan(1.8);
     expect(Math.log2(errors[1][field] / errors[2][field])).toBeGreaterThan(1.8);
   }
+});
+
+it("reports the actual rejected mass jump, bound and attempted physical time", () => {
+  const starter = prepareVariableLine({ ...defaultVariableLineInput(), profile: { kind: "independent",
+    r: { base: 0, spatial: 0, temporal: 0 }, l: { base: 1, spatial: 0, temporal: 0 },
+    g: { base: 0, spatial: 0, temporal: 0 }, c: { base: 1, spatial: 0, temporal: 0 } } });
+  const run = createVariableLineRun({ ...starter,
+    sample: (_, t) => ({ r: 0, l: t > 0 ? 1.4 : 1, g: 0, c: t > 0 ? 1.4 : 1 }) });
+  let diagnostic: ReturnType<typeof diagnosticOf>;
+  try { run.advance(1); }
+  catch (error) { diagnostic = diagnosticOf(error); }
+  expect(run.completed).toBe(0);
+  expect(diagnostic).toMatchObject({
+    code: "numerical-failure", scope: "variable-line", category: "numerical", phase: "integration",
+    measured: expect.closeTo(0.4, 12), expected: 0.1, unit: "1", timeS: starter.dt * starter.transitSeconds,
+  });
 });

@@ -1,11 +1,12 @@
-import { useMemo, useRef, useState, type PointerEvent } from "react";
+import { Fragment, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { CircuitBoardExtension } from "../circuit/CircuitEditor";
-import type { Drawing, Point } from "../circuit/drawing";
+import { parts, placeComponent, type Drawing, type PartKind, type Point } from "../circuit/drawing";
+import { clearGeometry, routeDrawing } from "../circuit/routing";
 import { boundedStroke, recognizeInk, type Ink, type SketchKind } from "../engineering/handwriting";
 import { svgPoint, usePointerStroke } from "../engineering/usePointerStroke";
 import type { Language } from "../types";
 import type { Layout } from "./NetworkEditor";
-import { archivedAnchors } from "./circuit-archive";
+import { archivedAnchors, archivedLineEvents, archivedPartId } from "./circuit-archive";
 import { DEFAULT_NETWORK, validateNetwork, type Network } from "./network";
 import { loadReplacement, placementTargets, type DetachedPart, type Placement, type Selection, type Tool } from "./network-edit";
 import { correctInkTarget, correctionKinds, type InkLink } from "./network-ink";
@@ -18,9 +19,15 @@ type Props = {
   ink: Ink[];
   links: (InkLink | null)[];
   language: Language;
+  pointMounted?: boolean;
+  onGraphInk?: (drawing: Drawing, ink: Ink, link: InkLink, index?: number) => boolean;
+  onRemoveInk?: (index: number) => void;
   onAccept: (model: Network, target: Selection | null, layout: Layout, detached: DetachedPart[], ink: Ink, kind: SketchKind, index?: number) => void;
 };
 
+const graphParts: Partial<Record<SketchKind, PartKind>> = {
+  r: "r", l: "l", c: "c", switch: "switch", source: "voltage", current: "current",
+};
 const passive = ["wire", "r", "l", "c", "switch"] as const;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const positiveAngle = (angle: number) => (Math.round(angle / 90) * 90 % 360 + 360) % 360;
@@ -55,7 +62,7 @@ export function useLineInk(props: Props): Pick<CircuitBoardExtension, "overlay" 
   const [showOriginals, setShowOriginals] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [ink, setInk] = useState<Ink>([]);
-  const [kindOverride, setKindOverride] = useState<SketchKind | "">("");
+  const [kindOverride, setKindOverride] = useState<SketchKind | "markup" | "">("");
   const [message, setMessage] = useState("");
   const canvas = useRef<SVGSVGElement>(null);
   const strokeTransform = useRef<DOMMatrix | null>(null);
@@ -64,10 +71,15 @@ export function useLineInk(props: Props): Pick<CircuitBoardExtension, "overlay" 
   const touchClick = useRef(false);
   const savedLink = editing === null ? null : props.links[editing];
   const guess = useMemo(() => recognizeInk(ink, 1), [ink]);
-  const allowed: SketchKind[] = editing === null
-    ? [...(guess?.kind === "line" ? ["line" as const] : []), ...passive, "source", "current", "ground", "junction"]
-    : savedLink ? correctionKinds(savedLink) : [];
-  const kind = kindOverride || (guess && allowed.includes(guess.kind) ? guess.kind : "");
+  const mounted = props.pointMounted === true;
+  const allowed: SketchKind[] = mounted
+    ? !props.onGraphInk ? []
+      : editing === null || !savedLink ? Object.keys(graphParts) as SketchKind[]
+        : graphParts[savedLink.kind] ? correctionKinds(savedLink).filter(candidate => graphParts[candidate]) : []
+    : editing === null
+      ? [...(guess?.kind === "line" ? ["line" as const] : []), ...passive, "source", "current", "ground", "junction"]
+      : savedLink ? correctionKinds(savedLink) : [];
+  const kind = kindOverride || (guess && allowed.includes(guess.kind) ? guess.kind : mounted ? "markup" : "");
   const stroke = usePointerStroke({
     svgRef: canvas, previewRef: preview, enabled: drawingInk, pointLimit: 256,
     toPoint: event => {
@@ -102,9 +114,62 @@ export function useLineInk(props: Props): Pick<CircuitBoardExtension, "overlay" 
   function reject() {
     setMessage(t("Выберите допустимые выводы на схеме.", "Оберіть допустимі виводи на схемі."));
   }
+  function acceptMounted(drawing: Drawing) {
+    const chosen = kind === "markup" || !kind ? savedLink?.kind ?? "wire" : kind;
+    const item = savedLink?.target ?? null;
+    const original = editing === null ? undefined : props.ink[editing];
+    if (ink === original && (chosen === savedLink?.kind || !savedLink && kind === "markup")) {
+      stop();
+      return;
+    }
+    const graphKind = graphParts[chosen];
+    if (kind === "markup" || !graphKind || chosen === savedLink?.kind) {
+      props.onAccept(model, item, layout, detached, ink, chosen, editing ?? undefined);
+      stop();
+      return;
+    }
+    const routable = (next: Drawing) => clearGeometry(next) && !routeDrawing(next).unrouted.length;
+    if (savedLink) {
+      const componentId = archivedPartId(drawing, savedLink.target, model.load);
+      const previous = drawing.topology.components.find(({ id }) => id === componentId);
+      if (!previous || previous.terminals.length !== 2 || !Object.values(graphParts).includes(previous.kind as PartKind)
+        || archivedLineEvents(drawing).some(event => event.target === previous.id)) {
+        reject();
+        return;
+      }
+      const next: Drawing = { ...drawing,
+        topology: { ...drawing.topology, components: drawing.topology.components.map(part => part.id === previous.id
+          ? { ...part, kind: graphKind, parameters: { ...parts[graphKind].parameters } } : part) },
+      };
+      if (next.equivalents) next.equivalents = next.equivalents.filter(item => item.componentId !== componentId);
+      if (!routable(next) || !props.onGraphInk?.(next, ink, { target: savedLink.target, kind: chosen }, editing ?? undefined)) {
+        reject();
+        return;
+      }
+      stop();
+      return;
+    }
+    const all = ink.flat();
+    const center = guess?.center ?? all[Math.floor(all.length / 2)];
+    const board = drawing.board ?? { width: 540, height: 360 };
+    const rotation = positiveAngle(guess?.angle ?? 0);
+    for (const [dx, dy] of [[0, 0], [80, 0], [-80, 0], [0, 80], [0, -80]]) {
+      const at = { x: center.x + dx, y: center.y + dy };
+      if (at.x < 40 || at.y < 40 || at.x > board.width - 40 || at.y > board.height - 40) continue;
+      const next = placeComponent(drawing, graphKind, at);
+      const id = next.topology.components.at(-1)!.id;
+      next.positions[id] = { ...next.positions[id], rotation, pinned: true };
+      if (routable(next) && props.onGraphInk?.(next, ink, { target: { kind: "detached", id }, kind: chosen }, editing ?? undefined)) {
+        stop();
+        return;
+      }
+    }
+    reject();
+  }
   function accept(drawing: Drawing) {
     if (!ink.length) return;
-    const chosen = kind || "wire";
+    if (mounted) { acceptMounted(drawing); return; }
+    const chosen = kind === "markup" || !kind ? "wire" : kind;
     if (editing !== null) {
       if (ink === props.ink[editing] && (!savedLink || chosen === savedLink.kind)) { stop(); return; }
       const correction = savedLink ? correctInkTarget(model, detached, savedLink, chosen, empty) : { model, detached };
@@ -195,7 +260,7 @@ export function useLineInk(props: Props): Pick<CircuitBoardExtension, "overlay" 
     active: drawingInk,
     cancel: stop,
     onStroke: drawingInk ? { start, move: stroke.onPointerMove, finish: stroke.onPointerUp, cancel: stroke.onPointerCancel } : undefined,
-    overlay: () => <g className="circuit-ink" aria-hidden="true">
+    overlay: () => <g className="circuit-ink" data-line-ink-archive={mounted && showOriginals || undefined} aria-hidden="true">
       {showOriginals && props.ink.flatMap((mark, i) => mark.map((line, j) => <polyline key={i + ":" + j} points={shape(line)} />))}
       {drawingInk && ink.map((line, i) => <polyline key={i} points={shape(line)} />)}
       {drawingInk && <polyline ref={preview} />}
@@ -204,19 +269,26 @@ export function useLineInk(props: Props): Pick<CircuitBoardExtension, "overlay" 
       <button type="button" aria-pressed={drawingInk} onClick={() => drawingInk ? stop() : setDrawingInk(true)}>
         {t("Рисовать схему", "Малювати схему")}
       </button>
-      {!!props.ink.length && <label><input type="checkbox" checked={showOriginals}
+      {!!props.ink.length && <label><input type="checkbox" checked={showOriginals} data-line-ink-archive-toggle={mounted || undefined}
         onChange={event => setShowOriginals(event.target.checked)} /> {t("Исходные штрихи", "Початкові штрихи")}</label>}
-      {showOriginals && props.ink.map((mark, i) => <button type="button" key={i} onClick={() => {
-        setEditing(i); setInk(mark); setDrawingInk(true); setKindOverride(props.links[i]?.kind ?? "");
-      }}>{t("Исправить штрих", "Виправити штрих")} {i + 1}</button>)}
+      {showOriginals && props.ink.map((mark, i) => <Fragment key={i}>
+        <button type="button" onClick={() => {
+          setEditing(i); setInk(mark); setDrawingInk(true); setKindOverride(props.links[i]?.kind ?? (mounted ? "markup" : ""));
+        }}>{t("Исправить штрих", "Виправити штрих")} {i + 1}</button>
+        {mounted && !props.links[i] && props.onRemoveInk && <button type="button" onClick={() => {
+          stop();
+          props.onRemoveInk?.(i);
+        }}>{t("Удалить штрих", "Видалити штрих")} {i + 1}</button>}
+      </Fragment>)}
       {drawingInk && <>
         <span>{t("Для линии отметьте два конца и проведите между ними штрих.", "Для лінії позначте два кінці й проведіть між ними штрих.")}</span>
-        {!!allowed.length && <select aria-label={t("Распознанный элемент", "Розпізнаний елемент")}
-          value={kind} onChange={event => setKindOverride(event.target.value as SketchKind)}>
+        {(!!allowed.length || mounted && !savedLink) && <select aria-label={t("Распознанный элемент", "Розпізнаний елемент")}
+          value={allowed.includes(kind as SketchKind) || kind === "markup" || !mounted ? kind : "markup"} onChange={event => setKindOverride(event.target.value as SketchKind | "markup")}>
           <option value="" disabled>{t("Выберите тип", "Оберіть тип")}</option>
+          {mounted && <option value="markup">{t("Только штрих", "Лише штрих")}</option>}
           {allowed.map(value => <option key={value} value={value}>{value}</option>)}
         </select>}
-        <button type="button" disabled={!ink.length || (!kind && (editing === null || !!savedLink))}
+        <button type="button" disabled={!ink.length || (!mounted && !kind && (editing === null || !!savedLink))}
           onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0) return;
             touchClick.current = event.pointerType === "touch";

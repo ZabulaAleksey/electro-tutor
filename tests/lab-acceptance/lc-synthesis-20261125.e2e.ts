@@ -30,7 +30,7 @@ test("EVAL-05 previews a real exact local step before applying and undoing it", 
   await expect(apply).toBeEnabled();
   const original = await page.locator("[data-lc-formula]").first().textContent();
   await apply.click();
-  await editor.locator("[data-line-wire-mode]").click();
+  await editor.locator("[data-line-show-points]").click();
   await expect(editor.locator('[data-line-kind="l"]')).toHaveCount(1);
   await expect(page.locator("[data-lc-formula]").first()).toHaveText(original!);
   await page.locator("[data-lc-undo]").click();
@@ -60,12 +60,11 @@ test("EVAL-05 seven elements have three poles, two zeros and four compact six-el
   await result.locator('[data-lc-apply-form="cauer-i"]').click();
   await expect(result.locator("[data-lc-formula]").first()).toHaveText(old!);
   const editor = page.locator(editorSelector);
-  await editor.locator("[data-line-wire-mode]").click();
+  await editor.locator("[data-line-show-points]").click();
   await expect(editor.locator('[data-line-kind="l"], [data-line-kind="c"]')).toHaveCount(6);
-  await editor.locator("[data-line-wire-mode]").click();
+  await editor.locator("[data-line-show-points]").click();
   await editor.locator('[data-line-palette="l"]').click();
-  await editor.getByRole("button", { name: "Вибрати два вузли" }).click();
-  await editor.locator('[data-line-cross-endpoint="P1:a"]').click();
-  await editor.locator('[data-line-cross-endpoint="P1:b"]').click();
+  await editor.locator('[data-line-connection-point][data-line-terminal="P1:a"]').click();
+  await editor.locator('[data-line-connection-point][data-line-terminal="P1:b"]').click();
   await expect(editor.locator('[data-line-kind="l"], [data-line-kind="c"]')).toHaveCount(7);
 });

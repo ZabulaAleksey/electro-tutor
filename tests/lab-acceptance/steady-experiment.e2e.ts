@@ -89,8 +89,8 @@ test("the current source can drive the same line with an entered RMS phase", asy
   await page.goto(route("ru"));
   const board = page.locator(editor);
   await board.locator('[data-line-palette="current"]').click();
-  await board.locator('[data-line-parallel-part="E1"]').click();
-  await board.locator('[data-line-parallel-side="right"]').click();
+  await board.locator('[data-line-connection-point][data-line-terminal="E1:a"]').click();
+  await board.locator('[data-line-connection-point][data-line-terminal="E1:b"]').click();
   await expect(board.locator('[data-line-glyph="J1"] [data-source-arrow]')).toHaveCount(2);
 
   await board.locator('[data-line-component="E1"]').click();
@@ -128,9 +128,10 @@ test.describe("Ukrainian touch layout", () => {
     await expect(board.locator("select")).toHaveCount(0);
     expect(await page.locator("html").evaluate(node => node.scrollWidth)).toBe(390);
     await board.locator('[data-line-palette="r"]').tap();
-    await board.locator('[data-line-parallel-part="R1"]').tap();
-    await board.locator('[data-line-parallel-side="right"]').tap();
-    await expect(board.locator('[data-line-glyph="R2"]')).toBeVisible();
+    await board.locator('[data-line-connection-point][data-line-terminal="R1:a"]').tap();
+    await board.locator('[data-line-connection-point][data-line-terminal="R1:b"]').tap();
+    await expect(board.locator('[data-line-kind="r"]')).toHaveCount(1);
+    await expect(board.locator('[data-line-glyph="R1"]')).toBeVisible();
     await reading(panel, "current-rms", 1.5);
     await page.locator("[data-steady-undo]").tap();
     await reading(panel, "current-rms", 1);

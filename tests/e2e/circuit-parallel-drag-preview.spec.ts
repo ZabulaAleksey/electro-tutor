@@ -8,30 +8,37 @@ const serialDocument = JSON.stringify({ schemaVersion: 2, topology: { junctions:
   geometry: { positions: { R1: { x: 120, y: 150, rotation: 0 }, L1: { x: 280, y: 150, rotation: 0 }, C1: { x: 440, y: 150, rotation: 0 } }, junctionPositions: {}, board: { width: 600, height: 360 } },
   metadata: { title: "Serial RLC" }, settings: { grid: 10, showGrid: false, zigzag: false, snap: true } });
 
-test("palette drag commits the component drop target into the parallel preview", async ({ page }) => {
+test("dragging a palette part over an existing component does not create a branch", async ({ page }) => {
   await page.goto("/ru/interactive/circuit-editor/");
   const editor = page.locator("[data-circuit-editor]").first();
   await expect(editor).toHaveAttribute("data-ready", "true");
   await editor.locator('input[type="file"]').setInputFiles({ name: "serial.json", mimeType: "application/json", buffer: Buffer.from(serialDocument) });
   const board = editor.locator("[data-circuit-board]").first();
+  await expect(board.locator("[data-component-id]")).toHaveCount(3);
   const target = board.locator('[data-component-id="R1"]');
-
-  await editor.locator('[data-circuit-tool="r"]').dragTo(target);
-
-  await expect(editor.locator("[data-parallel-controls]")).toBeVisible();
-  await expect(board.locator("[data-parallel-preview]")).toBeVisible();
-  await expect(target).toHaveAttribute("data-parallel-region", "true");
+  const nets = editor.locator("[data-circuit-nets]");
+  const before = (await nets.getAttribute("data-circuit-nets"))!;
+  await editor.locator('[data-circuit-tool="c"]').dragTo(target);
+  await expect(editor.locator("[data-parallel-controls]")).toHaveCount(0);
+  await expect(board.locator("[data-parallel-preview]")).toHaveCount(0);
+  await expect(nets).toHaveAttribute("data-circuit-nets", before);
+  await expect(board.locator("[data-component-id]")).toHaveCount(3);
 });
 
-test("drop coordinates retarget an SVG-root drop to the component under the pointer", async ({ page }) => {
+test("an SVG-root drop does not replace explicitly selected terminals", async ({ page }) => {
   await page.goto("/ru/interactive/circuit-editor/");
   const editor = page.locator("[data-circuit-editor]").first();
   await expect(editor).toHaveAttribute("data-ready", "true");
   await editor.locator('input[type="file"]').setInputFiles({ name: "serial.json", mimeType: "application/json", buffer: Buffer.from(serialDocument) });
   const board = editor.locator("[data-circuit-board]").first();
+  await expect(board.locator("[data-component-id]")).toHaveCount(3);
   const target = board.locator('[data-component-id="R1"]');
-  await editor.locator('[data-circuit-tool="r"]').click();
-  await editor.locator("[data-parallel-toggle]").click();
+  const nets = editor.locator("[data-circuit-nets]");
+  const before = (await nets.getAttribute("data-circuit-nets"))!;
+  await editor.locator('[data-circuit-tool="c"]').click();
+  const a = board.locator('[data-circuit-point-terminal="R1:a"]');
+  const b = board.locator('[data-circuit-point-terminal="R1:b"]');
+  await a.click();
   const box = await target.boundingBox();
   expect(box).not.toBeNull();
   await page.evaluate(({ x, y }) => {
@@ -41,6 +48,11 @@ test("drop coordinates retarget an SVG-root drop to the component under the poin
       bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: new DataTransfer(),
     }));
   }, { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 });
-  await expect(board.locator("[data-parallel-preview]")).toBeVisible();
-  await expect(target).toHaveAttribute("data-parallel-region", "true");
+  await expect(board.locator("[data-parallel-preview]")).toHaveCount(0);
+  await expect(nets).toHaveAttribute("data-circuit-nets", before);
+  await expect(a).toHaveAttribute("aria-pressed", "true");
+  await b.click();
+  const after = JSON.parse((await nets.getAttribute("data-circuit-nets"))!) as string[][];
+  expect(after).toContainEqual(["C2:a", "R1:a"]);
+  expect(after).toContainEqual(["C2:b", "L1:a", "R1:b"]);
 });

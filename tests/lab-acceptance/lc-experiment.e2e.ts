@@ -1,13 +1,22 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { reactiveLcMode } from "../../src/circuit/reactive-lc-mode";
 import { analyzeLcExperiment, newLcExperiment, readLcExperiment } from "../../src/circuit/lc-experiment";
+import { netlist } from "../../src/circuit/topology";
 import { reactance, type Circuit } from "../../src/models/reactive-two-port";
 
 const prefix = (process.env.E2E_BASE_PATH ?? "/").replace(/\/$/, "");
 const route = (language: "ru" | "uk") => `${prefix}/${language}/interactive/reactive-two-port-graph/experiment/`;
 const editor = '[data-line-editor-variant="lc"]';
 const lab = '[data-lc-experiment][data-ready="true"]';
+const pin = (board: Locator, id: string) => board.locator('[data-line-connection-point][data-line-terminal="' + id + '"]');
+
+async function connect(board: Locator, from: string, to: string, activation: "click" | "tap" | "keyboard" = "click") {
+  for (const id of [from, to]) {
+    if (activation === "keyboard") await pin(board, id).press("Enter");
+    else await pin(board, id)[activation]();
+  }
+}
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
@@ -25,7 +34,7 @@ async function downloaded(page: Page, testInfo: TestInfo, name: string) {
   return { path, document: JSON.parse(await readFile(path, "utf8")) };
 }
 
-test("two parallel groups have unique targets and the entire LC circuit remains connectable", async ({ page }, testInfo) => {
+test("two parallel groups have distinct terminal nets and the entire LC circuit remains connectable", async ({ page }, testInfo) => {
   await page.goto(route("ru"));
   const board = page.locator(editor);
   const result = page.locator("[data-lc-experiment-result]");
@@ -47,14 +56,13 @@ test("two parallel groups have unique targets and the entire LC circuit remains 
     .evaluateAll(nodes => nodes.map(node => [node.getAttribute("cx"), node.getAttribute("cy")]));
   const positions = await originalGlyphs();
   const ports = await portPositions();
-  const whole = board.locator("[data-lc-whole-parallel]");
-  const targets = board.locator("[data-lc-parallel-pair]");
   await board.locator('[data-line-palette="c"]').click();
-  await expect(targets).toHaveCount(3);
-  const pairs = await targets.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-lc-parallel-pair")));
-  expect(new Set(pairs).size).toBe(3);
-  await expect(whole).toHaveCount(1);
-  await whole.click();
+  const targets = [["L1:a", "L1:b"], ["L2:a", "L2:b"], ["P1:a", "P1:b"]];
+  const pairs = await Promise.all(targets.map(async pair =>
+    Promise.all(pair.map(id => pin(board, id).getAttribute("data-line-net")))));
+  expect(pairs.every(([a, b]) => a && b && a !== b)).toBe(true);
+  expect(new Set(pairs.map(pair => [...pair].sort().join("|"))).size).toBe(3);
+  await connect(board, "P1:a", "P1:b");
   await expect(board.locator('[data-line-glyph="C3"]')).toBeVisible();
   expect(await originalGlyphs()).toEqual(positions);
   expect(await portPositions()).toEqual(ports);
@@ -82,16 +90,45 @@ test("two parallel groups have unique targets and the entire LC circuit remains 
   expect(await portPositions()).toEqual(ports);
 
   await board.locator('[data-line-palette="l"]').click();
-  await board.locator("[data-lc-parallel-pair]:not([data-lc-whole-parallel])").first().click();
+  await connect(board, "L1:a", "L1:b");
+  const folded = (await downloaded(page, testInfo, "lc-local-parallel")).document;
+  expect(folded.equivalents).toEqual(expect.arrayContaining([expect.objectContaining({
+    componentId: "L1",
+    steps: [expect.objectContaining({ connection: "parallel", members: [
+      expect.objectContaining({ id: "L1" }), expect.objectContaining({ id: "L3" }),
+    ] })],
+  })]));
+
+  // Imported pre-normalization drawings retain access to the educational
+  // local equivalence step, even though point editing now folds immediately.
+  const unfolded = { ...saved.document };
+  delete unfolded.geometry;
+  unfolded.topology = {
+    ...unfolded.topology,
+    components: [...unfolded.topology.components, {
+      id: "L3", kind: "l", parameters: { henry: .01, initial: 0 }, terminals: ["L3:a", "L3:b"],
+    }],
+    wires: [...unfolded.topology.wires, { id: "extraA", from: "L1:a", to: "L3:a" },
+      { id: "extraB", from: "L1:b", to: "L3:b" }],
+  };
+  await page.locator("[data-lc-import]").setInputFiles({
+    name: "unfolded-local-equivalent.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(unfolded)),
+  });
   const transformations = page.locator("[data-lc-transformations]");
   await transformations.locator("summary").click();
   await transformations.locator("[data-lc-apply-local]").click();
   await expect(result).toHaveAttribute("data-lc-experiment-result", "finite");
+  const manuallyFolded = (await downloaded(page, testInfo, "lc-local-manual-fold")).document;
+  const automatic = analyzeLcExperiment(readLcExperiment(JSON.stringify(folded)));
+  const manual = analyzeLcExperiment(readLcExperiment(JSON.stringify(manuallyFolded)));
+  expect(automatic.kind).toBe("finite");
+  expect(manual.kind).toBe("finite");
+  if (automatic.kind === "finite" && manual.kind === "finite") expect(manual.impedance).toEqual(automatic.impedance);
   const formula = result.locator("[data-lc-formula]");
   const beforeParallel = await formula.innerText();
   await board.locator('[data-line-palette="l"]').click();
-  await expect(whole).toBeVisible();
-  await whole.click();
+  await connect(board, "P1:a", "P1:b");
   await expect(result).toHaveAttribute("data-lc-experiment-result", "finite");
   await expect(formula).not.toHaveText(beforeParallel);
 });
@@ -111,7 +148,7 @@ test("the LC solver node limit still permits edits and archive round trips", asy
   await expect(result).toHaveAttribute("data-lc-experiment-result", "finite");
   await board.locator('[data-line-palette="c"]').click();
   await expect(board.locator('[data-line-glyph="L11"]')).toBeVisible();
-  await board.locator("[data-line-series-slot]").first().press("Enter");
+  await connect(board, "L1:a", "L1:a", "keyboard");
   await expect(result).toHaveAttribute("data-lc-experiment-result", "limit");
   await expect(result.getByRole("status")).toContainText("12 связанных узлов");
   await expect(result.locator("[data-lc-formula]")).toHaveCount(0);
@@ -121,7 +158,7 @@ test("the LC solver node limit still permits edits and archive round trips", asy
   await page.locator("[data-lc-import]").setInputFiles(saved.path);
   await expect(result).toHaveAttribute("data-lc-experiment-result", "limit");
   await board.locator('[data-line-palette="l"]').click();
-  await board.locator("[data-lc-whole-parallel]").press("Enter");
+  await connect(board, "P1:a", "P1:b", "keyboard");
   await expect(board.locator('[data-line-glyph="L12"]')).toBeVisible();
 });
 
@@ -132,7 +169,7 @@ test("LC branch removal preserves anchors and further edits after reopening", as
     .evaluateAll(nodes => nodes.map(node => [node.getAttribute("cx"), node.getAttribute("cy")]));
   const initialPort = await ports();
   await board.locator('[data-line-palette="c"]').click();
-  await board.locator("[data-lc-whole-parallel]").click();
+  await connect(board, "P1:a", "P1:b");
   await expect(board.locator('[data-line-glyph="C2"]')).toBeVisible();
   const positions = (await downloaded(page, testInfo, "lc-before-removal")).document.geometry.pins;
   await board.locator('[data-line-component="C2"]').click();
@@ -145,7 +182,7 @@ test("LC branch removal preserves anchors and further edits after reopening", as
   }
   await page.locator("[data-lc-import]").setInputFiles(saved.path);
   await board.locator('[data-line-palette="l"]').click();
-  await board.locator("[data-lc-whole-parallel]").click();
+  await connect(board, "P1:a", "P1:b");
   await expect(board.locator('[data-line-glyph="L2"]')).toBeVisible();
   expect(await ports()).toEqual(initialPort);
 });
@@ -205,32 +242,49 @@ test("catalogue D: inspect starter LC, edit inductance, undo and reopen", async 
   expect(errors).toEqual([]);
 });
 
-test("folds two series inductors on screen while preserving the editable archive", async ({ page }, testInfo) => {
+test("folds two series inductors atomically and preserves originals in the archive", async ({ page }, testInfo) => {
   await page.goto(route("ru"));
   const board = page.locator(editor);
+  const result = page.locator("[data-lc-experiment-result]");
+  const original = await downloaded(page, testInfo, "series-before-fold");
   await board.locator('[data-line-palette="l"]').click();
-  await board.locator('[data-line-series-slot="W1"]').click();
+  await connect(board, "L1:a", "L1:a");
   const equivalent = board.getByRole("button", { name: /Lэкв/ });
   await expect(equivalent).toBeVisible();
   await expect(board.locator('[data-line-kind="l"]')).toHaveCount(1);
   const archive = await downloaded(page, testInfo, "series-originals");
-  expect(archive.document.topology.components.map((part: { id: string }) => part.id)).toEqual(expect.arrayContaining(["L1", "L2", "C1", "P1"]));
+  const graph = readLcExperiment(JSON.stringify(archive.document));
+  expect(graph.schemaVersion).toBe(3);
+  expect(graph.topology.components.map(part => part.id)).toEqual(["C1", "L1", "P1"]);
+  expect(graph.topology.components.find(part => part.id === "L1")?.parameters.henry).toBeCloseTo(.02, 12);
+  expect(graph.equivalents).toEqual([expect.objectContaining({
+    componentId: "L1",
+    steps: [expect.objectContaining({ connection: "series", members: [
+      expect.objectContaining({ id: "L1", parameters: expect.objectContaining({ henry: .01 }) }),
+      expect.objectContaining({ id: "L2", parameters: expect.objectContaining({ henry: .01 }) }),
+    ] })],
+  })]);
+  await page.locator("[data-lc-undo]").click();
+  expect((await downloaded(page, testInfo, "series-fold-undone")).document).toEqual(original.document);
+  await page.locator("[data-lc-redo]").click();
+  expect((await downloaded(page, testInfo, "series-fold-redone")).document).toEqual(archive.document);
+
   await equivalent.click();
-  await expect(board.locator('[data-line-kind="l"]')).toHaveCount(2);
-  await board.locator('[data-line-component="L2"]').click();
   await board.locator("[data-line-remove]").click();
   await board.locator("[data-line-confirm-remove]").click();
-  await expect(board.locator('[data-line-glyph="L2"]')).toHaveCount(0);
+  await expect(board.locator('[data-line-kind="l"]')).toHaveCount(0);
+  await expect(result).toHaveAttribute("data-lc-experiment-result", "open");
   await page.locator("[data-lc-undo]").click();
   expect((await downloaded(page, testInfo, "restored-series")).document).toEqual(archive.document);
 
   await board.locator('[data-line-palette="c"]').click();
-  await board.locator('[data-line-series-slot="W1"]').click();
+  await connect(board, "L1:a", "L1:a");
   await expect(board.locator('[data-line-glyph="C2"]')).toBeVisible();
   await page.locator("[data-lc-undo]").click();
   await page.locator("[data-lc-undo]").click();
   await expect(board.locator('[data-line-glyph="L1"]')).toBeVisible();
   await expect(board.locator('[data-line-glyph="L2"]')).toHaveCount(0);
+  expect((await downloaded(page, testInfo, "unfolded-series")).document).toEqual(original.document);
 });
 
 test.describe("Ukrainian touch layout", () => {
@@ -246,9 +300,8 @@ test.describe("Ukrainian touch layout", () => {
     });
     await expect(board.locator('[data-line-glyph="C1"]')).toHaveCount(0);
     await board.locator('[data-line-palette="c"]').tap();
-    await expect(board.locator('[data-line-parallel-part="P1"]')).toHaveCount(0);
-    await board.locator('[data-line-parallel-part="L1"]').tap();
-    await board.locator('[data-line-parallel-side="right"]').tap();
+    await expect(board.locator('[data-line-component="P1"]')).toHaveCount(0);
+    await connect(board, "L1:a", "L1:b", "tap");
     await expect(board.locator('[data-line-glyph="C1"]')).toBeVisible();
     const pole = result.locator('[data-lc-resonance="pole"]');
     await expect(pole).toHaveCount(1);
@@ -268,13 +321,12 @@ test.describe("Ukrainian touch layout", () => {
     await board.locator("[data-line-confirm-remove]").tap();
     await expect(result).toHaveAttribute("data-lc-experiment-result", "open");
     await board.locator('[data-line-palette="c"]').tap();
-    await board.locator('[data-line-cross-endpoint="P1:a"]').tap();
-    await board.locator('[data-line-cross-endpoint="P1:b"]').tap();
+    await connect(board, "P1:a", "P1:b", "tap");
     await expect(result).toHaveAttribute("data-lc-experiment-result", "finite");
     await expect(result).toContainText("ω → 0: |Z| → ∞ · ω → ∞: |Z| → 0");
   });
 
-  test("chooses the intended wire on an imported bridge with close parallel runs", async ({ page }, testInfo) => {
+  test("chooses the intended terminal on an imported bridge with close parallel runs", async ({ page }, testInfo) => {
     await page.goto(route("uk"));
     await expect(page.locator(lab)).toBeVisible();
     await page.locator("[data-lc-import]").setInputFiles({
@@ -283,9 +335,10 @@ test.describe("Ukrainian touch layout", () => {
     const board = page.locator(editor);
     await expect(board.locator('[data-line-glyph="L3"]')).toBeVisible();
     await board.locator('[data-line-palette="c"]').tap();
-    const wires = board.locator("[data-line-series-slot]");
-    await expect(wires).toHaveCount(12);
-    const overlaps = await wires.evaluateAll(elements => {
+    const points = board.locator("[data-line-connection-point]");
+    await expect(points.filter({ visible: true }).and(board.locator("[data-line-terminal]"))).toHaveCount(12);
+    await expect(points.and(board.locator('[data-line-connection-point^="wire:"]'))).toHaveCount(12);
+    const overlaps = await points.evaluateAll(elements => {
       const boxes = elements.map(element => element.getBoundingClientRect());
       return boxes.some((a, index) => boxes.slice(index + 1).some(b =>
         Math.min(a.right, b.right) - Math.max(a.left, b.left) > .1 &&
@@ -293,13 +346,19 @@ test.describe("Ukrainian touch layout", () => {
     });
     expect(overlaps).toBe(false);
     await capture(page, testInfo, "lc-bridge-targets-mobile");
-    await board.locator('[data-line-series-slot="W1"]').tap();
-    const saved = (await downloaded(page, testInfo, "lc-bridge-edited")).document;
+    const before = readLcExperiment(reactiveLcMode.createDefaultDocument());
+    await connect(board, "P1:a", "P1:a", "tap");
+    const saved = readLcExperiment(JSON.stringify((await downloaded(page, testInfo, "lc-bridge-edited")).document));
+    expect(saved.topology.wires.filter(wire => wire.id !== "W1" && before.topology.wires.some(prior => prior.id === wire.id)))
+      .toEqual(before.topology.wires.filter(wire => wire.id !== "W1"));
     expect(saved.topology.wires).toEqual(expect.arrayContaining([
-      { id: "W1", from: "P1:a", to: "C3:a" },
-      { id: "W12", from: "L3:b", to: "J4" },
-      expect.objectContaining({ from: "C3:b", to: "J1" }),
+      { id: "W1", from: "C3:a", to: "J1" },
+      expect.objectContaining({ from: "C3:b", to: "P1:a" }),
     ]));
+    const nets = netlist(saved.topology);
+    expect(nets.find(net => net.includes("P1:a"))).toContain("C3:b");
+    expect(nets.find(net => net.includes("J1"))).toContain("C3:a");
+    expect(nets.find(net => net.includes("P1:a"))).not.toContain("J1");
   });
 });
 

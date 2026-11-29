@@ -1,11 +1,12 @@
 import { isGroup, readCircuit, type Circuit } from "../models/reactive-two-port";
-import { analyzeLcTopology, lcNominalTicks, type LcPortAnalysis } from "../models/reactive-lc-graph";
+import { analyzeLcTopology, lcBranchTicks, type LcPortAnalysis } from "../models/reactive-lc-graph";
+import { CircuitDiagnosticError, diagnosticOf, makeCircuitDiagnostic, type CircuitDiagnostic } from "./diagnostic";
 import { maxCircuitFileBytes, parseCircuit } from "./document";
 import { splitReactivePort } from "./reactive-lc-mode";
 import { sameLcPortResponse } from "./reactive-lc-simplification";
 import { parseTopologyLabDocument, TopologySession, type TopologyLabDocument } from "./topology-session";
 import type { TopologySlot } from "./topology-slots";
-import { removeDevicePreservingNets, type CircuitComponent, type CircuitTopology, type CircuitWire } from "./topology";
+import { removeDevicePreservingNets, validateCircuit, type CircuitComponent, type CircuitTopology, type CircuitWire } from "./topology";
 
 const treeArchiveFormat = "electrotutor-reactive-two-port-v1";
 const treeArchiveByteLimit = 16_000;
@@ -60,28 +61,42 @@ export function newLcExperiment(circuit: Circuit = {
   return labDocument(topologyFromTree(circuit));
 }
 
+function lcPortTopology(topology: CircuitTopology) {
+  try { return splitReactivePort(topology); }
+  catch (error) {
+    if (error instanceof Error && error.message === "invalid-lc-port") {
+      const ports = topology.components.filter(part => part.kind === "port");
+      throw new CircuitDiagnosticError(makeCircuitDiagnostic("reactive-lc", error.message, "editing", "editing", {
+        elementIds: ports.map(part => part.id), terminalIds: ports.flatMap(part => part.terminals),
+      }));
+    }
+    throw error;
+  }
+}
+
 export function analyzeLcExperiment(document: TopologyLabDocument): LcPortAnalysis {
-  const { topology, port } = splitReactivePort(document.topology);
+  const { topology, port } = lcPortTopology(document.topology);
   return analyzeLcTopology(topology, port);
 }
 
 export type LcEditorAnalysis = LcPortAnalysis | { kind: "limit" };
 
-export function analyzeLcEditorDocument(document: TopologyLabDocument): LcEditorAnalysis {
-  const { topology, port } = splitReactivePort(document.topology);
-  try { return analyzeLcTopology(topology, port); }
+export function evaluateLcEditorDocument(document: TopologyLabDocument): {
+  result: LcEditorAnalysis; diagnostic?: CircuitDiagnostic;
+} {
+  const { topology, port } = lcPortTopology(document.topology);
+  try { return { result: analyzeLcTopology(topology, port) }; }
   catch (error) {
     if (!(error instanceof Error) || error.message !== "lc-graph-limit") throw error;
-    // The solver can check its size budget before reading components.
-    // A document beyond that budget still needs valid elements and values.
-    for (const part of topology.components) {
-      if ((part.kind !== "l" && part.kind !== "c") || part.terminals.length !== 2) {
-        throw Error("invalid-lc-component");
-      }
-      lcNominalTicks(part);
-    }
-    return { kind: "limit" };
+    // The solver can refuse the matrix before reading components. Large
+    // editable archives still have to contain supported, valid components.
+    for (const part of topology.components) lcBranchTicks(part);
+    return { result: { kind: "limit" }, diagnostic: diagnosticOf(error) };
   }
+}
+
+export function analyzeLcEditorDocument(document: TopologyLabDocument): LcEditorAnalysis {
+  return evaluateLcEditorDocument(document).result;
 }
 
 /** Legacy geometry is validated by its reader and then replaced by SVG auto-layout. */
@@ -92,8 +107,22 @@ export function readLcExperiment(text: string): TopologyLabDocument {
   if (!raw || typeof raw !== "object") throw Error("unsupported-version");
   let document: TopologyLabDocument;
   if ("kind" in raw && raw.kind === labArchiveKind) {
-    document = parseTopologyLabDocument(text);
-    const terminals = splitReactivePort(document.topology).port;
+    try { document = parseTopologyLabDocument(text); }
+    catch (error) {
+      // A structurally valid draft can be rejected by the common parser
+      // before the LC calculator sees its physical nominal.
+      if (error instanceof Error && ["invalid-parameter", "invalid-lc-exact-value"].includes(error.message)
+        && "topology" in raw && !validateCircuit(raw.topology).length) {
+        const { topology, port } = lcPortTopology(raw.topology as CircuitTopology);
+        try { analyzeLcTopology(topology, port); }
+        catch (reason) {
+          if (diagnosticOf(reason)?.category === "parameter") throw reason;
+        }
+        for (const part of topology.components) lcBranchTicks(part);
+      }
+      throw error;
+    }
+    const terminals = lcPortTopology(document.topology).port;
     if (terminals.some(terminal => !document.observedEndpoints.includes(terminal))) {
       document = parseTopologyLabDocument(JSON.stringify({
         ...document, observedEndpoints: [...new Set([...document.observedEndpoints, ...terminals])],
@@ -157,6 +186,7 @@ export function removeLcPart(document: TopologyLabDocument, id: string): Topolog
   const topology = removeDevicePreservingNets(document.topology, id, document.observedEndpoints);
   return parseTopologyLabDocument(JSON.stringify({
     ...document, topology,
+    equivalents: document.equivalents?.filter(item => item.componentId !== id),
     attachmentSides: document.attachmentSides.filter(hint => hint.componentId !== id),
   }));
 }

@@ -1,5 +1,5 @@
 import { VariableLineError, type CoefficientProfile, type LineCoefficients, type PreparedVariableLine,
-  type VariableLineErrorCode, type VariableLineInput, type VariableLineProfile } from "./contracts";
+  type VariableLineErrorCode, type VariableLineFailureDetails, type VariableLineInput, type VariableLineProfile } from "./contracts";
 
 const speedOfLight = 299_792_458;
 const maxSteps = 16_384;
@@ -21,9 +21,12 @@ function record(value: unknown, code: VariableLineErrorCode): Record<string, unk
   return value as Record<string, unknown>;
 }
 
-function numeric(value: unknown, low: number, high: number, code: VariableLineErrorCode) {
+function numeric(value: unknown, low: number, high: number, code: VariableLineErrorCode,
+  details: VariableLineFailureDetails = {}) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < low || value > high) {
-    throw new VariableLineError(code);
+    const measured = typeof value === "number" && Number.isFinite(value) ? value : undefined;
+    const expected = measured === undefined ? undefined : measured < low ? low : high;
+    throw new VariableLineError(code, { unit: "1", measured, expected, ...details });
   }
   return value;
 }
@@ -132,32 +135,43 @@ function certificate(profile: VariableLineProfile): ProfileCertificate {
 
 export function prepareVariableLine(value: unknown): PreparedVariableLine {
   const entry = record(value, "invalid-input");
-  const characteristicOhms = numeric(entry.characteristicOhms, 1, 10_000, "invalid-input");
-  const boundary = (value: unknown) => numeric(value, .25 * characteristicOhms, 4 * characteristicOhms, "boundary-range");
+  const characteristicOhms = numeric(entry.characteristicOhms, 1, 10_000, "invalid-input", { unit: "Ω", location: "line" });
+  const boundary = (value: unknown, location: "source-boundary" | "load-boundary") =>
+    numeric(value, .25 * characteristicOhms, 4 * characteristicOhms, "boundary-range", { unit: "Ω", location });
   const input: VariableLineInput = {
-    lengthMetres: numeric(entry.lengthMetres, 1, 10_000_000, "invalid-input"),
-    velocityMetresPerSecond: numeric(entry.velocityMetresPerSecond, 1e6, speedOfLight, "invalid-input"),
-    characteristicOhms, sourceOhms: boundary(entry.sourceOhms), loadOhms: boundary(entry.loadOhms),
-    sourceVolts: numeric(entry.sourceVolts, -1000, 1000, "invalid-input"),
+    lengthMetres: numeric(entry.lengthMetres, 1, 10_000_000, "invalid-input", { unit: "m", location: "line" }),
+    velocityMetresPerSecond: numeric(entry.velocityMetresPerSecond, 1e6, speedOfLight, "invalid-input", {
+      unit: "m/s", location: "line",
+    }),
+    characteristicOhms, sourceOhms: boundary(entry.sourceOhms, "source-boundary"), loadOhms: boundary(entry.loadOhms, "load-boundary"),
+    sourceVolts: numeric(entry.sourceVolts, -1000, 1000, "invalid-input", { unit: "V", location: "source" }),
     pulseWidthTransitTimes: numeric(entry.pulseWidthTransitTimes, .125, 4, "invalid-input"),
     durationTransitTimes: numeric(entry.durationTransitTimes, .125, 8, "invalid-input"),
-    cells: numeric(entry.cells, 16, 512, "grid-resolution"), profile: parseProfile(entry.profile),
+    cells: numeric(entry.cells, 16, 512, "grid-resolution", { category: "parameter" }), profile: parseProfile(entry.profile),
   };
   const { cells, profile, velocityMetresPerSecond, pulseWidthTransitTimes, durationTransitTimes } = input;
   const certified = certificate(profile);
-  if (certified.waveMax * velocityMetresPerSecond > speedOfLight) throw new VariableLineError("profile-range");
+  const maximumVelocity = certified.waveMax * velocityMetresPerSecond;
+  if (maximumVelocity > speedOfLight) throw new VariableLineError("profile-range", {
+    location: "line", measured: maximumVelocity, expected: speedOfLight, unit: "m/s",
+  });
   const h = 1 / cells;
   const riseTime = pulseWidthTransitTimes / 2;
   const spatialScale = Math.min(certified.waveMin * riseTime, certified.variesInSpace ? 1 : Infinity);
-  if (!Number.isInteger(cells) || h > spatialScale / 16) throw new VariableLineError("grid-resolution");
+  if (!Number.isInteger(cells)) throw new VariableLineError("grid-resolution", { category: "parameter" });
+  if (h > spatialScale / 16) throw new VariableLineError("grid-resolution", {
+    measured: cells, expected: Math.ceil(16 / spatialScale), unit: "1",
+  });
   const temporalScale = Math.min(riseTime, certified.variesInTime ? .25 : Infinity);
   const stepLimit = Math.min(.25 * h / certified.waveMax, temporalScale / 16, .1 / certified.relativeStorageRate);
   const steps = Math.ceil(durationTransitTimes / stepLimit);
-  if (steps > maxSteps) throw new VariableLineError("step-budget");
+  if (steps > maxSteps) throw new VariableLineError("step-budget", { measured: steps, expected: maxSteps, unit: "1" });
   const frameStride = Math.ceil(steps / (maxFrames - 1));
   const frameCount = Math.ceil(steps / frameStride) + 1;
   const resultBytes = Float64Array.BYTES_PER_ELEMENT * ((2 * cells + 3) * (frameCount + 1) + 7 * frameCount);
-  if (resultBytes > maxResultBytes) throw new VariableLineError("result-budget");
+  if (resultBytes > maxResultBytes) throw new VariableLineError("result-budget", {
+    measured: resultBytes, expected: maxResultBytes, unit: "B",
+  });
   return {
     input, transitSeconds: input.lengthMetres / velocityMetresPerSecond, dt: durationTransitTimes / steps,
     steps, frameStride, frameCount, sample: certified.sample,

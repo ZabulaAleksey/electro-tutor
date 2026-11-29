@@ -1,3 +1,5 @@
+import { readExactLcNominal } from "../models/lc-nominal";
+import { reducedComponentIds, type RlcEditEquivalent } from "./topology-edit-reduction";
 import { addComponent, addJunction, connect, disconnect, emptyCircuit, type CircuitComponent, type CircuitTopology } from "./topology";
 
 export type Point = { x: number; y: number };
@@ -9,6 +11,7 @@ export type Drawing = {
   positions: Record<string, Placement>;
   junctionPositions: Record<string, Point>;
   board?: BoardSize;
+  equivalents?: readonly RlcEditEquivalent[];
   extension?: { adapter: string; data: unknown };
 };
 export const parts = {
@@ -29,18 +32,45 @@ export const parts = {
   "power-load": { prefix: "D", parameters: {} },
 };
 export type PartKind = keyof typeof parts;
-export const optionalPartParameters = new Set(["onS", "offS", "atS", "closes", "resistanceOhm", "resistanceOhmM", "changeAtS", "nextOhm", "initial", "saturationA", "ideality", "reversed", "contactOhm", "closed"]);
+const optionalLineNumbers = [
+  "inductanceHenryM", "capacitanceFaradM", "conductanceSiemensM",
+  "initialVoltageLeftV", "initialVoltageRightV", "initialCurrentLeftA", "initialCurrentRightA",
+] as const;
+const signedLineNumbers = new Set<string>(["initialVoltageLeftV", "initialVoltageRightV", "initialCurrentLeftA", "initialCurrentRightA"]);
+const positiveLineNumbers = new Set<string>(["inductanceHenryM", "capacitanceFaradM"]);
+const optionalLineShape = Object.fromEntries(optionalLineNumbers.map(key => [key, 0]));
+const optionalPartParameters = new Set(["onS", "offS", "atS", "closes", "resistanceOhm", "resistanceOhmM", "changeAtS",
+  "nextOhm", "initial", "saturationA", "ideality", "reversed", "contactOhm", "closed", "scheduled", ...optionalLineNumbers]);
+
 export function validPartParameter(name: string, value: number) {
-  return Number.isFinite(value) && (name === "voltageV" || name === "currentA" || name === "initial" || (name === "ohm" && value === 0) ||
-    (optionalPartParameters.has(name) && name !== "nextOhm" ? value >= 0 : value > 0));
+  return Number.isFinite(value) && (name === "voltageV" || name === "currentA" || name === "initial" || signedLineNumbers.has(name)
+    || (name === "ohm" && value === 0)
+    || (optionalPartParameters.has(name) && name !== "nextOhm" && !positiveLineNumbers.has(name) ? value >= 0 : value > 0));
+}
+
+export function checkPartParameters(part: CircuitComponent) {
+  if (!Object.hasOwn(parts, part.kind)) throw Error("unsupported-component");
+  const defaults = parts[part.kind as PartKind].parameters as Record<string, unknown>;
+  const shape = part.kind === "line" ? { ...defaults, ...optionalLineShape }
+    : part.kind === "switch" ? { ...defaults, scheduled: false } : defaults;
+  readExactLcNominal(part);
+  if (Object.keys(defaults).some(key => !optionalPartParameters.has(key) && !Object.hasOwn(part.parameters, key))
+    || Object.entries(part.parameters).filter(([key]) => key !== "lcExact").some(([key, parameter]) =>
+      !Object.hasOwn(shape, key) || typeof parameter !== typeof shape[key]
+      || typeof parameter === "number" && !validPartParameter(key, parameter))) throw Error("invalid-parameter");
 }
 
 export const emptyDrawing = (): Drawing => ({ topology: emptyCircuit(), positions: {}, junctionPositions: {} });
 
-export function placeComponent(drawing: Drawing, kind: PartKind, point: Point): Drawing {
+export function makeDrawingComponent(drawing: Drawing, kind: PartKind): CircuitComponent {
   const { prefix, parameters } = parts[kind];
   const id = unusedId(drawing, prefix, true);
-  const component: CircuitComponent = { id, kind, terminals: [id + ":a", id + ":b"], parameters };
+  return { id, kind, terminals: [id + ":a", id + ":b"], parameters };
+}
+
+export function placeComponent(drawing: Drawing, kind: PartKind, point: Point): Drawing {
+  const component = makeDrawingComponent(drawing, kind);
+  const { id } = component;
   return {
     ...drawing,
     topology: addComponent(drawing.topology, component),
@@ -69,6 +99,7 @@ function unusedId(drawing: Drawing, prefix: string, withTerminals = false) {
   const taken = new Set([
     ...drawing.topology.junctions,
     ...drawing.topology.wires.map(wire => wire.id),
+    ...reducedComponentIds(drawing.equivalents ?? []),
     ...drawing.topology.components.flatMap(part => [part.id, ...part.terminals]),
   ]);
   let number = 1;

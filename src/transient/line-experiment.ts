@@ -3,7 +3,8 @@ import { parts, type Point } from "../circuit/drawing";
 import { parseTopologyLabDocument, type TopologyLabDocument } from "../circuit/topology-session";
 import { netlist, removeDevicePreservingNets, type CircuitComponent, type CircuitTopology, type CircuitWire } from "../circuit/topology";
 import { transmissionCircuitAdapter } from "./circuit-adapter";
-import { lineArchiveByteLimit, lineArchiveSize } from "./line-archive-document";
+import { graphNetworkFromTopology, type GraphNetwork } from "./graph-network";
+import { hasDistributedLineOverrides, lineArchiveByteLimit, lineArchiveSize } from "./line-archive-document";
 import { DEFAULT_NETWORK, MAX_SECTIONS, inputContact, loadLeaves, validateNetwork, type Load, type Network } from "./network";
 
 export type LineObservation = { xM: number; timeS: number };
@@ -88,6 +89,61 @@ function projectExperiment(circuit: TopologyLabDocument, durationS: number) {
 
 export function lineExperimentModel(circuit: TopologyLabDocument, durationS: number): Network {
   return projectExperiment(circuit, durationS).model;
+}
+
+const graphProjectionCodes = new Set([
+  "unsupported-line-chain", "unsupported-line-circuit", "unsupported-line-input-contact",
+  "unsupported-series-node", "unsupported-line-load", "unsupported-line-switch",
+  "unsupported-line-resistance-event", "bypassed-line-return", "open-line-cascade-return",
+  "shorted-line-source", "shorted-line-signal", "shorted-line-device",
+  "inconsistent-ideal-current-source-and-open-switch",
+  "ideal-source-at-reactive-branch", "ideal-source-at-reactive-load-not-supported",
+  "reactive-live-events-not-supported:recalculate", "reactive-ideal-bridge",
+  "component-out-of-range", "load-size-limit",
+]);
+
+function returnPathThroughDevices(topology: CircuitTopology, lines: readonly CircuitComponent[]) {
+  const nets = netlist(topology);
+  const membership = new Map(nets.flatMap((net, index) => net.map(id => [id, index] as const)));
+  const source = topology.components.find(part => part.kind === "voltage" || part.kind === "current");
+  if (!source) return false;
+  const start = membership.get(source.terminals[1]);
+  const reached = new Set([start]);
+  for (const net of reached) {
+    for (const part of topology.components) {
+      if (part === source || part.kind === "line") continue;
+      const [a, b] = part.terminals.map(id => membership.get(id));
+      if (a === net) reached.add(b);
+      if (b === net) reached.add(a);
+    }
+  }
+  return lines.some(part => part.terminals.slice(2).some(terminal => {
+    const net = membership.get(terminal);
+    return net !== start && reached.has(net);
+  }));
+}
+
+export function lineExperimentSimulationModel(circuit: TopologyLabDocument, durationS: number): Network | GraphNetwork {
+  const topology = circuit.topology;
+  const lines = topology.components.filter(part => part.kind === "line");
+  const oneLegacyReturn = lines.every(part => part.terminals.length === 2)
+    && topology.components.filter(part => part.kind === "voltage" || part.kind === "current").length === 1;
+  const supportedGraph = lines.length > 0 && (oneLegacyReturn || lines.every(part => part.terminals.length === 4))
+    && !topology.components.some(part => part.kind === "diode");
+  const hasStoredState = topology.components.some(part =>
+    (part.kind === "c" || part.kind === "l") && Number(part.parameters.initial ?? 0) !== 0);
+  const opensAtZero = topology.components.some(part => part.kind === "switch" && part.parameters.scheduled === true
+    && part.parameters.atS === 0 && part.parameters.closed === true && part.parameters.closes === false);
+  if (hasDistributedLineOverrides(topology) || supportedGraph && (hasStoredState || opensAtZero)) return graphNetworkFromTopology(topology, durationS);
+  try {
+    return lineExperimentModel(circuit, durationS);
+  } catch (error) {
+    if (!(error instanceof Error) || !supportedGraph) throw error;
+    const codes = error.message.split("; ");
+    if (!codes.every(code => graphProjectionCodes.has(code) || code.startsWith("inconsistent-initial-state:")
+      || code === "open-line-source-return" && returnPathThroughDevices(topology, lines))) throw error;
+    return graphNetworkFromTopology(topology, durationS);
+  }
 }
 
 function finalLine(circuit: TopologyLabDocument, { model, resultPolarity }: ReturnType<typeof projectExperiment>) {
@@ -340,7 +396,9 @@ export function setLineExperimentTermination(
     }
   }
   const next = parseTopologyLabDocument(JSON.stringify({
-    ...circuit, schemaVersion: opened.length ? 2 : 1, brokenWires: opened.length ? opened : undefined,
+    ...circuit, schemaVersion: circuit.schemaVersion === 3 ? 3 : opened.length ? 2 : 1,
+    brokenWires: opened.length ? opened : undefined,
+    equivalents: circuit.equivalents?.filter(item => !loadIds.has(item.componentId)),
     topology: { components, wires, junctions: topology.junctions.filter(id => !erasedJunctions.has(id)) },
     observedEndpoints: circuit.observedEndpoints.filter(id => !discardedTerminals.has(id) && !erasedJunctions.has(id)),
     attachmentSides: circuit.attachmentSides.filter(hint => !loadIds.has(hint.componentId)),
@@ -359,6 +417,7 @@ export function removeExperimentPart(circuit: TopologyLabDocument, id: string): 
   return parseTopologyLabDocument(JSON.stringify({
     ...circuit,
     topology: removeDevicePreservingNets(circuit.topology, id),
+    equivalents: circuit.equivalents?.filter(item => item.componentId !== id),
     observedEndpoints: circuit.observedEndpoints.filter(endpoint => !removed.terminals.includes(endpoint)),
     attachmentSides: circuit.attachmentSides.filter(hint => hint.componentId !== id),
   }));

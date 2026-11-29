@@ -3,7 +3,6 @@
   --topology-ink: var(--ink, #172d42);
   --topology-muted: var(--muted, #4b6072);
   --topology-line: var(--line, #c7d4dc);
-  --topology-blue: #175575;
   --topology-active: color-mix(in srgb, #197994 72%, var(--topology-ink));
   --topology-highlight: color-mix(in srgb, var(--topology-active) 18%, var(--topology-surface));
   color: var(--topology-ink);
@@ -49,7 +48,7 @@
   border-block-end: 1px solid var(--topology-line);
 }
 .topology-workspace h2 { font-size: 1.125rem; line-height: 1.2; letter-spacing: -0.016em; }
-.topology-zoom, .topology-page, .topology-history { display: flex; gap: 6px; align-items: center; }
+.topology-zoom, .topology-history { display: flex; gap: 6px; align-items: center; }
 .topology-zoom button { min-width: 44px; }
 .topology-zoom button:first-child, .topology-zoom button:last-child { font-size: 1.3rem; line-height: 1; }
 .topology-zoom [data-topology-zoom-reset] { font-variant-numeric: tabular-nums; min-width: 66px; }
@@ -108,27 +107,32 @@
   outline-offset: 2px;
 }
 .topology-workbench [data-topology-viewport]:focus-visible { outline-offset: -4px; }
-.topology-workbench button.topology-primary { background: var(--topology-blue); border-color: var(--topology-blue); color: #fff; font-weight: 700; }
-.topology-workbench button.topology-primary:hover:enabled { background: #123d53; color: #fff; }
-.topology-workbench button.topology-slot-action {
+.topology-workbench button.topology-point {
   position: absolute;
-  inset: auto;
   width: 44px;
   height: 44px;
   transform: translate(-50%, -50%);
   display: grid;
   place-items: center;
   padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: var(--topology-blue);
-  border-color: var(--topology-blue);
-  color: #fff;
-  font-size: 1.45rem;
-  font-weight: 600;
-  line-height: 1;
+  background: transparent;
 }
-.topology-workbench button.topology-slot-action:hover:enabled { background: #123d53; color: #fff; }
-.topology-page { justify-content: space-between; font-size: .875rem; }
+.topology-workbench button.topology-point:hover:enabled { background: transparent; }
+.topology-point span {
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--topology-active);
+  border-radius: 50%;
+  background: var(--topology-surface);
+}
+.topology-point:hover span, .topology-point[aria-pressed="true"] span {
+  outline: 2px solid var(--topology-active);
+  outline-offset: 2px;
+  background: var(--topology-active);
+}
+.topology-point:not([data-topology-point-available]) span { opacity: .55; }
 .topology-history { flex-wrap: wrap; }
 .topology-history button { flex: 1 1 auto; font-size: .875rem; white-space: nowrap; }
 .topology-notice { font-size: .875rem; overflow-wrap: anywhere; }
@@ -141,7 +145,6 @@
   fill: none;
 }
 .topology-stroke circle { fill: var(--topology-surface); }
-.topology-wire-active { stroke: var(--topology-active); stroke-width: 3.5; }
 .topology-long-line { stroke: var(--topology-ink); stroke-width: 5; stroke-linecap: round; }
 .topology-component-name, .topology-component-value {
   text-anchor: middle;
@@ -151,8 +154,6 @@
 .topology-component-value { fill: var(--topology-muted); font-size: 11px; font-weight: 500; }
 .topology-glyph-highlight { fill: var(--topology-highlight); stroke: var(--topology-active); stroke-width: 1.2; }
 .topology-junction { fill: var(--topology-ink); }
-.topology-boundary, .topology-marker { fill: var(--topology-surface); stroke: var(--topology-active); stroke-width: 2; }
-.topology-marker-plus { fill: none; stroke: var(--topology-active); stroke-linecap: round; stroke-width: 2; }
 @media (max-width: 830px) {
   .topology-workspace { grid-template-columns: minmax(0, 1fr); }
   .topology-viewport { height: clamp(270px, 42vh, 440px); }

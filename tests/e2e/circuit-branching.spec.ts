@@ -12,34 +12,40 @@ test("extends a wire from a node and branches again from the new endpoint", asyn
     const { x, y } = new DOMPoint(...point).matrixTransform((svg as SVGSVGElement).getScreenCTM()!);
     return { x, y };
   }, [x, y] as const);
-  const first = await screen(110, 120);
-  await editor.getByRole("button", { name: "Узел", exact: true }).click();
-  await page.mouse.click(first.x, first.y);
+  async function place(x: number, y: number) {
+    await editor.getByRole("button", { name: "Узел", exact: true }).click();
+    const point = await screen(x, y);
+    expect(await board.evaluate((svg, point) => svg.contains(document.elementFromPoint(point.x, point.y)), point)).toBe(true);
+    await page.mouse.click(point.x, point.y);
+  }
+
+  async function join(first: string, second: string) {
+    const editPoints = editor.locator("[data-circuit-edit-points]");
+    if (await editPoints.getAttribute("aria-pressed") !== "true") await editPoints.click();
+    const junction = (id: string) => board.locator(`[data-circuit-point="junction:${id}"]`);
+    await junction(first).click();
+    await junction(second).click();
+  }
+
+  await place(110, 120);
   await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1"]]');
-  await editor.getByRole("button", { name: "Провод", exact: true }).click();
-
-  const dragFrom = async (id: string, x: number, y: number) => {
-    const node = board.locator(`[data-circuit-terminal="${id}"]`);
-    const box = (await node.boundingBox())!;
-    const end = await screen(x, y);
-    expect(await board.evaluate((svg, point) => svg.contains(document.elementFromPoint(point.x, point.y)), end)).toBe(true);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(end.x, end.y, { steps: 5 });
-    await page.mouse.up();
-  };
-
-  await dragFrom("J1", 330, 120);
+  await place(330, 120);
+  await join("J1", "J2");
   await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1","J2"]]');
-  await dragFrom("J2", 330, 260);
+  await place(330, 260);
+  await join("J2", "J3");
   await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1","J2","J3"]]');
-  await dragFrom("J2", 440, 120);
+  await place(440, 120);
+  await join("J2", "J4");
   await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1","J2","J3","J4"]]');
   await expect(board.locator("[data-circuit-wire]")).toHaveCount(3);
 
-  await editor.getByRole("button", { name: "Отменить", exact: true }).click();
-  await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1","J2","J3"]]');
+  const undo = editor.getByRole("button", { name: "Отменить", exact: true });
+  await undo.click();
+  await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1","J2","J3"],["J4"]]');
   await expect(board.locator("[data-circuit-wire]")).toHaveCount(2);
+  await undo.click();
+  await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1","J2","J3"]]');
 });
 
 test("places a shunt component between two explicitly targeted junctions", async ({ page }) => {
@@ -60,12 +66,8 @@ test("places a shunt component between two explicitly targeted junctions", async
   }
   await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1"],["J2"]]');
   await editor.getByRole("button", { name: "Резистор", exact: true }).click();
-  const from = (await board.locator('[data-circuit-terminal="J1"]').boundingBox())!;
-  const to = (await board.locator('[data-circuit-terminal="J2"]').boundingBox())!;
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 });
-  await page.mouse.up();
+  await board.locator('[data-circuit-point="junction:J1"]').click();
+  await board.locator('[data-circuit-point="junction:J2"]').click();
   await expect(nets).toHaveAttribute("data-circuit-nets", '[["J1","R1:a"],["J2","R1:b"]]');
   await expect(board.locator("[data-circuit-wire]")).toHaveCount(2);
 

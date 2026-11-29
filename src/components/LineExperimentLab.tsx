@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TopologyLabDocument } from "../circuit/topology-session";
 import { networkError } from "../transient/network-copy";
+import { legacyTransientDiagnostic, type CircuitDiagnostic } from "../circuit/diagnostic";
 import { lineArchiveByteLimit } from "../transient/line-archive-document";
 import {
-  appendExperimentSection, lineExperimentModel, newLineExperiment, observationAt, readLineExperiment, setLineExperimentTermination,
+  appendExperimentSection, lineExperimentSimulationModel, newLineExperiment, observationAt, readLineExperiment, setLineExperimentTermination,
   type LineExperiment, type LineExperimentTermination, type LineObservation,
 } from "../transient/line-experiment";
 import type { Language } from "../types";
 import LineExperimentEditor from "./LineExperimentEditor";
 import { captureLineGeometry, layoutLineExperiment } from "./line-experiment-layout";
 import LineExperimentResults, { PlaybackBar } from "./LineExperimentResults";
+import { circuitDiagnosticText } from "./circuit-diagnostic-copy";
 
 const copy = {
   ru: {
@@ -140,14 +142,18 @@ export default function LineExperimentLab({ language }: { language: Language }) 
   const file = useRef<HTMLInputElement>(null);
   const importGeneration = useRef(0);
   const { circuit, durationS, selectedSection } = experiment;
+  const [locatedDiagnostic, setLocatedDiagnostic] = useState<{ circuit: TopologyLabDocument; diagnostic: CircuitDiagnostic }>();
   const projection = useMemo(() => {
-    try { return { model: lineExperimentModel(circuit, durationS) }; }
-    catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
+    try { return { model: lineExperimentSimulationModel(circuit, durationS) }; }
+    catch (error) { return { error: error instanceof Error ? error.message : String(error),
+      diagnostic: legacyTransientDiagnostic(error, "editing") }; }
   }, [circuit, durationS]);
 
   const activeSection = selectedSection ?? projection.model?.sections[0]?.id;
-  const finalSection = projection.model?.sections.at(-1);
-  const load = projection.model?.load;
+  const legacyModel = projection.model && "load" in projection.model ? projection.model : undefined;
+  const finalSection = legacyModel?.sections.at(-1);
+  const load = legacyModel?.load;
+  const activeDiagnostic = locatedDiagnostic?.circuit === circuit ? locatedDiagnostic.diagnostic : projection.diagnostic;
   const activeTermination = load?.kind === "wire" || (load?.kind === "r" && load.value === 0) ? "short"
     : load?.kind === "open" ? "open"
     : load?.kind === "r" && load.value === finalSection?.impedanceOhm ? "matched" : undefined;
@@ -240,7 +246,7 @@ export default function LineExperimentLab({ language }: { language: Language }) 
 
   function durationChanged(next: number) {
     try {
-      lineExperimentModel(circuit, next);
+      lineExperimentSimulationModel(circuit, next);
       updateExperiment(previous => ({
         ...previous, durationS: next,
         observations: Object.fromEntries(Object.entries(previous.observations)
@@ -277,15 +283,21 @@ export default function LineExperimentLab({ language }: { language: Language }) 
       ? <LineExperimentResults language={language} sectionId={activeSection} model={projection.model} showResults={view === "results"}
           onShowResults={() => openSection(activeSection)}
           onBack={() => { setView("editor"); setActionError(""); }}
+          onLocateDiagnostic={diagnostic => {
+            setLocatedDiagnostic({ circuit, diagnostic });
+            setView("editor");
+          }}
           durationS={durationS} onDurationChange={durationChanged}
           observation={observationAt(experiment, activeSection)} onObservationChange={updateObservation} />
       : <PlaybackBar language={language} disabled />}
     {view === "editor" && <>
           {hasPhysicalPairs && <p className="line-a-port-note">{t.physicalPairs}</p>}
           <LineExperimentEditor language={language} document={circuit} onChange={edit} onOpenSection={openSection}
+            diagnostic={activeDiagnostic}
+            diagnosticFocus={locatedDiagnostic?.circuit === circuit}
             validateParameters={next => {
               if (!projection.model) return;
-              try { lineExperimentModel(next, durationS); }
+              try { lineExperimentSimulationModel(next, durationS); }
               catch (error) {
                 if (!(error instanceof Error) || !Object.hasOwn(projectionErrors, error.message)) throw error;
               }
@@ -296,9 +308,8 @@ export default function LineExperimentLab({ language }: { language: Language }) 
             }} />
           {finalSection && <div className="line-a-archive line-a-termination" role="group" aria-label={t.termination}>
             <span>{t.termination}</span>
-            {(["matched", "short", "open"] as readonly LineExperimentTermination[]).map(mode => <button key={mode}
-              type="button" data-line-termination={mode} aria-pressed={activeTermination === mode}
-              onClick={() => changeTermination(mode)}>{t[mode]}</button>)}
+            <button type="button" data-line-termination="matched" aria-pressed={activeTermination === "matched"}
+              onClick={() => changeTermination("matched")}>{t.matched}</button>
           </div>}
           {recovery !== undefined && <div role="alert">
             {language === "ru" ? "Локальный архив требует восстановления или изменён в другой вкладке. Исходная запись сохранена." : "Локальний архів потребує відновлення або змінений в іншій вкладці. Вихідний запис збережено."}
@@ -311,7 +322,16 @@ export default function LineExperimentLab({ language }: { language: Language }) 
             }}>{language === "ru" ? "Сохранить текущую схему" : "Зберегти поточну схему"}</button>
           </div>}
           {storageError && <p role="status">{language === "ru" ? "Не удалось прочитать или сохранить локальную копию. Схему можно сохранить в JSON." : "Не вдалося прочитати або зберегти локальну копію. Схему можна зберегти у JSON."}</p>}
-          {projection.error && <p role="alert" data-line-a-model-error={projection.error}>{report(projection.error)}</p>}
+          {(projection.error || activeDiagnostic) && <p role="alert" data-line-a-model-error={projection.error}
+            data-circuit-diagnostic={activeDiagnostic?.code} data-circuit-diagnostic-phase={activeDiagnostic?.phase}
+            data-circuit-diagnostic-confidence={activeDiagnostic?.confidence}>{activeDiagnostic
+              ? circuitDiagnosticText(activeDiagnostic, language, projection.error ? report(projection.error) : undefined)
+              : report(projection.error)}
+            {projection.diagnostic && projection.diagnostic.elementIds.length > 0 && <button type="button"
+              onClick={() => setLocatedDiagnostic({ circuit, diagnostic: projection.diagnostic! })}>
+              {language === "ru" ? "Найти на схеме" : "Знайти на схемі"}
+            </button>}
+          </p>}
         </>}
     {actionError && <p role="alert" data-line-a-action-error>{actionError}</p>}
     <div className="line-a-archive" role="group" aria-label={t.archive}>

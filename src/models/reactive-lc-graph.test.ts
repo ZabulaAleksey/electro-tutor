@@ -1,3 +1,4 @@
+import { diagnosticOf } from "../circuit/diagnostic";
 import { expect, it } from "vitest";
 import { parseCircuit } from "../circuit/document";
 import { freeCircuitMode } from "../circuit/editor-mode";
@@ -105,4 +106,18 @@ it("reads the real routed bridge document and keeps the measurement port out of 
   expect(freeCircuitMode.availableParts(drawing).includes("port")).toBe(false);
   expect(reactiveLcMode.readModel(document)).toEqual(analyzeLcTopology(graph(asymmetric), ["a", "b"]));
   expect(() => reactiveLcMode.readModel(freeCircuitMode.createDefaultDocument())).toThrow("invalid-lc-port");
+});
+
+it("localizes an invalid signed nominal without labelling a physical pole an error", () => {
+  const invalid = graph([["a", "b", "c", -50e-6], ["a", "b", "l", 0.02]]);
+  let diagnostic: ReturnType<typeof diagnosticOf>;
+  try { analyzeLcTopology(invalid, ["a", "b"]); }
+  catch (error) { diagnostic = diagnosticOf(error); }
+  expect(diagnostic).toMatchObject({
+    code: "invalid-lc-value", scope: "reactive-lc", category: "parameter", phase: "editing",
+    confidence: "identified", elementIds: ["part-0"], terminalIds: ["part-0:a", "part-0:b"],
+  });
+  const valid = analyzeLcTopology(graph([["a", "b", "c", 50e-6], ["a", "b", "l", 0.02]]), ["a", "b"]);
+  if (valid.kind !== "finite") throw Error("Expected rational impedance");
+  expect(resonances(valid.impedance)).toEqual([{ kind: "pole", omega: 1000 }]);
 });

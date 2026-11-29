@@ -62,8 +62,8 @@ describe("actual Playwright discovery transport contract", () => {
     it(`${label}: preserves every logical case exactly once across transports`, () => {
       const baseline = discover(config, false, education);
       const remote = discover(config, true, education);
-      // ET-LABC adds the star short scenario and the dedicated locus in RU/UK.
-      expect(baseline.length).toBe(label === "root" ? 437 : label === "education" ? 439 : 33);
+      // ET-CG includes the standalone and embedded editor migrations.
+      expect(baseline.length).toBe(label === "root" ? 445 : label === "education" ? 447 : 33);
       expect(new Set(baseline.map(test => test.key)).size).toBe(baseline.length);
       expect(new Set(remote.map(test => test.key)).size).toBe(remote.length);
       expect(remote.map(test => test.key).sort()).toEqual(baseline.map(test => test.key).sort());
@@ -81,8 +81,8 @@ describe("actual Playwright discovery transport contract", () => {
         expect(new Set(local.map(test => test.title))).toEqual(expectedLocal);
         expect(local.every(test => test.file === "circuit-parallel.spec.ts" || test.file.endsWith("/circuit-parallel.spec.ts"))).toBe(true);
         expect(new Set(remoteFile.map(test => test.title))).toEqual(new Set([
-          "palette drag offers component region, cancel preserves source, ambiguity requires a choice",
-          "UK touch and keyboard use the same region selection selects boundaries, previews and cancels without overflow",
+          "cancel preserves the source and two endpoints need no ambiguous region choice",
+          "UK touch and keyboard use the same point selection selects endpoints and cancels without overflow",
           "equivalent model is explicit, reversible and preserves original editable components",
         ]));
         expect(local.length + remoteFile.length).toBe(7);

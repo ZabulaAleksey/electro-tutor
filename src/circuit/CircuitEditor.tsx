@@ -3,20 +3,26 @@ import { CapacitorGlyph, DiodeGlyph, InductorGlyph, ResistorGlyph, SourceGlyph }
 import { ZigzagResistors } from "../engineering/symbol-style";
 import type { Language } from "../types";
 import { circuitCopy } from "./copy";
+import { makeCircuitDiagnostic, type CircuitDiagnostic } from "./diagnostic";
 import { freeCircuitMode, type CircuitEditorMode, type CircuitGlyph } from "./editor-mode";
 import { maxCircuitFileBytes, parseCircuit, serializeCircuit, type CircuitSettings } from "./document";
-import { canPlace, defaultBoard, demoDrawing, emptyDrawing, insertInWire, junctionAt, lineDemoDrawing, parts, placeComponent, placeLine, splitWireAt, validPartParameter, wireDrawing, type Drawing, type PartKind, type Point } from "./drawing";
+import { canPlace, defaultBoard, demoDrawing, emptyDrawing, junctionAt, lineDemoDrawing, parts, placeComponent, placeLine, splitWireAt, validPartParameter, type Drawing, type PartKind, type Point } from "./drawing";
+import { connectDrawingPoints, copyDetachedDrawingComponent, listDrawingConnectionPoints, removeDrawingDeviceOpen } from "./drawing-point-connection";
+import { visibleJunctionIds } from "./topology-junctions";
 import { clearGeometry, drawingPorts, optimizeDrawing, optimizeLayout, routeDrawing, type Routing } from "./routing";
-import { disconnect, netlist, removeComponent, type Parameter } from "./topology";
+import { disconnect, netlist, type Parameter } from "./topology";
 import type { OptimizationRequest, OptimizationResult } from "./routing.worker";
-import { regionForComponent, resolveParallelRegions, type ParallelRegion } from "./parallel-regions";
-import { planParallelAttachment } from "./parallel-attachment";
 import EquivalentCircuit from "./EquivalentCircuit";
 import "./circuit-editor.css";
 
 const storageKey = "electrotutor.circuit.v1";
 type Snapshot = { drawing: Drawing; routing: Routing; settings: CircuitSettings; title: string };
-type Gesture = { pointer: number; component: string | null; terminal: string | null; wire: string | null; start: Point; origin: Point };
+type Gesture = { pointer: number; component: string | null; connection: string | null; wire: string | null; start: Point; origin: Point };
+type EditorConflict = "collision" | "routeError" | "fileError" | "saved" | "sameNetPoint" | "chooseTerminalPoint" | "freeTerminalPoint" | "selectPointHandle";
+
+export type CircuitDocumentChange =
+  | Readonly<{ kind: "point-edit" | "import" | "geometry" }>
+  | Readonly<{ kind: "detached-copy" | "attach-copy"; componentId: string }>;
 
 function Glyph({ kind, span = 58, closed, reversed, ground, renderGlyph, negativeSource = false }: {
   kind: PartKind; span?: number; closed?: boolean; reversed?: boolean; ground?: boolean; renderGlyph?: CircuitGlyph; negativeSource?: boolean;
@@ -62,6 +68,10 @@ export type CircuitBoardExtension = {
     "aria-label"?: string; "data-contact"?: string; "data-detached"?: string;
   };
   onCopy?: (id: string, drawing: Drawing, position: Point) => boolean;
+  pointMounted?: boolean;
+  pointDetachedPlacement?: boolean;
+  observedPointEndpoints?: (drawing: Drawing) => readonly string[];
+  detachedIds?: readonly string[];
   onCancel?: () => void;
   boardTool?: boolean;
   onBoardClick?: (id: string | null) => void;
@@ -79,7 +89,7 @@ export type CircuitBoardExtension = {
 };
 
 export default function CircuitEditor({ language, embedded = false, showTitle = true, mode = freeCircuitMode, initial, activeDocument, onCalculate, readings,
-  extension, onDocumentChange, onClear, history, initialSelection, afterBoard, inspectOnly = false, selectedComponentId, inspection }: {
+  extension, onDocumentChange, onClear, history, initialSelection, afterBoard, inspectOnly = false, selectedComponentId, inspection, diagnostic, diagnosticFocus }: {
   language: Language;
   embedded?: boolean;
   showTitle?: boolean;
@@ -89,12 +99,14 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
   onCalculate?: (document: string) => void | false;
   readings?: ReadonlyMap<string, CircuitReading>;
   extension?: CircuitBoardExtension;
-  onDocumentChange?: (document: string) => boolean;
+  onDocumentChange?: (document: string, change?: CircuitDocumentChange) => boolean;
   onClear?: () => void;
   initialSelection?: string;
   inspectOnly?: boolean;
   inspection?: Snapshot;
   selectedComponentId?: string | null;
+  diagnostic?: CircuitDiagnostic;
+  diagnosticFocus?: boolean | number;
   afterBoard?: React.ReactNode;
   history?: { back: () => void; forward: () => void; canUndo: boolean; canRedo: boolean };
 }) {
@@ -110,16 +122,20 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
   const importSequence = useRef(0);
   const undo = useRef<typeof snapshot[]>([]);
   const redo = useRef<typeof snapshot[]>([]);
-  const [tool, setTool] = useState<PartKind | "wire" | "junction" | null>(null);
+  const [tool, setTool] = useState<PartKind | "junction" | null>(null);
   const [selection, setSelected] = useState<string | null>(initialSelection ?? null);
   const selected = selectedComponentId === undefined ? selection : selectedComponentId;
   const [selectionWire, setSelectionWire] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [ready, setReady] = useState(embedded);
   const [calculated, setCalculated] = useState(() => initial ? { topology: snapshot.drawing.topology, document: initial } : null);
-  const [conflict, setConflict] = useState<"collision" | "routeError" | "fileError" | "saved" | null>(null);
+  const [conflict, setConflict] = useState<EditorConflict | null>(null);
+  const [parameterError, setParameterError] = useState<{ name: string; label: string; diagnostic: CircuitDiagnostic }>();
   const [lineStart, setLineStart] = useState<Point | null>(null);
-  const [wireStart, setWireStart] = useState<string | null>(null);
+  const [firstPoint, setFirstPoint] = useState("");
+  const [attachmentId, setAttachmentId] = useState("");
+  const attachment = extension?.detachedIds?.includes(attachmentId) ? attachmentId : undefined;
+  const [showPoints, setShowPoints] = useState(false);
   const ports = useMemo(() => drawingPorts(drawing), [drawing]);
   const [preview, setPreview] = useState<(Point & { id: string }) | null>(null);
   const previewDrawing = useMemo(() => preview ? { ...drawing, positions: { ...drawing.positions,
@@ -128,88 +144,76 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
   const previewRoutes = useMemo(() => previewDrawing && clearGeometry(previewDrawing)
     ? routeDrawing(previewDrawing, previewDrawing.topology.wires, routing) : null, [previewDrawing, routing]);
   const nets = useMemo(() => netlist(drawing.topology), [drawing.topology]);
-  const [parallelEnabled, setParallelEnabled] = useState(false);
-  const [parallelHoverEnabled, setParallelHoverEnabled] = useState(true);
-  const [parallelStart, setParallelStart] = useState("");
-  const [parallelEnd, setParallelEnd] = useState("");
-  const [parallelRegions, setParallelRegions] = useState<ParallelRegion[]>([]);
-  const [parallelRegion, setParallelRegion] = useState<ParallelRegion | null>(null);
-  const [parallelSource, setParallelSource] = useState(drawing.topology);
-  const pendingKind = tool && tool !== "wire" && tool !== "junction" ? tool : null;
-  const parallelActive = parallelEnabled && !!pendingKind && !inspectOnly;
-  const regionIsCurrent = parallelSource === drawing.topology;
-  const parallelPlan = useMemo(() => parallelActive && regionIsCurrent && parallelRegion && pendingKind
-    ? planParallelAttachment(drawing, routing, parallelRegion, pendingKind) : null,
-  [parallelActive, regionIsCurrent, parallelRegion, pendingKind, drawing, routing]);
-  const plannedDrawing = parallelPlan?.ok ? parallelPlan.drawing : null;
-  const targetIds = useMemo(() => new Set(parallelActive ? drawing.topology.components
-    .filter(part => regionForComponent(drawing.topology, part.id)).map(part => part.id) : []), [parallelActive, drawing.topology]);
-  function resetParallel() {
-    setParallelSource(drawing.topology);
-    setParallelHoverEnabled(true);
-    setParallelEnabled(false); setParallelStart(""); setParallelEnd("");
-    setParallelRegions([]); setParallelRegion(null);
-  }
-  function selectParallelPart(id: string, lock = true) {
-    if (lock) setParallelHoverEnabled(false);
-    const region = regionForComponent(drawing.topology, id);
-    setParallelSource(drawing.topology);
-    setParallelRegions(region ? [region] : []); setParallelRegion(region ?? null);
-    setParallelStart(region?.boundaries[0] ?? ""); setParallelEnd(region?.boundaries[1] ?? "");
-  }
-  function selectParallelBoundaries(a: string, b: string) {
-    setParallelHoverEnabled(false);
-    setParallelStart(a); setParallelEnd(b); setParallelSource(drawing.topology);
-    const regions = a && b ? resolveParallelRegions(drawing.topology, a, b) : [];
-    setParallelRegions(regions); setParallelRegion(regions.length === 1 ? regions[0] : null);
-  }
-  function parallelEndpoint(id: string) {
-    if (!parallelStart || parallelEnd) selectParallelBoundaries(id, "");
-    else selectParallelBoundaries(parallelStart, id);
-  }
-  function parallelHit(target: Element, lock = false) {
-    if (lock) setParallelHoverEnabled(false);
-    const part = target.closest("[data-component-id]")?.getAttribute("data-component-id");
-    if (part && parallelRegion?.componentIds.length === 1 && parallelRegion.componentIds[0] === part) return;
-    if (part) selectParallelPart(part, lock);
-    else { setParallelRegions([]); setParallelRegion(null); setParallelStart(""); setParallelEnd(""); }
-  }
-  function applyParallel() {
-    if (!parallelPlan?.ok) return;
-    if (commit(parallelPlan.drawing, parallelPlan.routing)) {
-      select(parallelPlan.componentId); setTool(null); resetParallel();
+  const points = useMemo(() => listDrawingConnectionPoints(drawing, routing), [drawing, routing]);
+  const first = points.find(item => item.id === firstPoint);
+  const structuralJunctions = useMemo(() => visibleJunctionIds(drawing.topology), [drawing.topology]);
+  const connectedEndpoints = useMemo(() => new Set(drawing.topology.wires.flatMap(({ from, to }) => [from, to])), [drawing.topology]);
+  const extensionActive = !!extension?.placing || !!extension?.onStroke;
+  const pointEditing = !inspectOnly && !extensionActive && tool !== "junction" && tool !== "line";
+  useEffect(() => {
+    if (!extensionActive) return;
+    setFirstPoint("");
+    setAttachmentId("");
+    setTool(null);
+    setLineStart(null);
+  }, [extensionActive]);
+  const handlesExposed = showPoints || !!tool || !!first || !!attachment;
+
+  function choosePoint(id: string) {
+    if (!pointEditing) return;
+    const target = points.find(item => item.id === id);
+    if (!target) return;
+    setSelectionWire(null);
+    setConflict(null);
+    if (!first) { setFirstPoint(id); return; }
+    setFirstPoint("");
+    try {
+      const result = connectDrawingPoints(drawing, routing, {
+        first: first.target, second: target.target, kind: tool ?? undefined, detachedComponentId: attachment,
+        grid: alignToGrid ? grid : 1, observedEndpoints: extension?.observedPointEndpoints?.(drawing),
+      });
+      const change: CircuitDocumentChange = attachment ? { kind: "attach-copy", componentId: attachment } : { kind: "point-edit" };
+      if (result.action === "noop" || !commit(result.drawing, result.routing, change)) return;
+      if (attachment) setAttachmentId("");
+      if (result.componentId) select(result.componentId, result.drawing);
+      else if (selected && !result.drawing.positions[selected]) select(null, result.drawing);
+      if (tool) setTool(null);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const explanation: Record<string, EditorConflict> = {
+        "free-terminal-select-second": "freeTerminalPoint", "select-component-terminal": "chooseTerminalPoint", "same-net-branch": "sameNetPoint",
+      };
+      setConflict(explanation[code] ?? "routeError");
     }
   }
-  function trackPalettePointer(event: PointerEvent<HTMLButtonElement>, kind: PartKind) {
-    if (event.pointerType !== "mouse" || event.button !== 0) return;
-    const editor = event.currentTarget.closest("[data-circuit-editor]");
-    const pointerId = event.pointerId;
-    const listeners = new AbortController();
-    const options = { signal: listeners.signal, capture: true };
-    // Scrolling a tall workbench during a press can cancel native HTML dragging.
-    // Preserve the palette choice until release over a part of this same board.
-    window.addEventListener("pointerup", end => {
-      if (end.pointerId !== pointerId) return;
-      listeners.abort();
-      const target = document.elementFromPoint(end.clientX, end.clientY);
-      const part = target?.closest("[data-component-id]");
-      if (!part || !editor?.contains(part)) return;
-      chooseTool(kind);
-      setParallelEnabled(true);
-      selectParallelPart(part.getAttribute("data-component-id")!);
-    }, options);
-    window.addEventListener("dragstart", () => listeners.abort(), options);
-    window.addEventListener("pointercancel", () => listeners.abort(), options);
-    window.addEventListener("blur", () => listeners.abort(), { signal: listeners.signal });
+
+  function pasteGraphCopy(id: string, origin: Point) {
+    const size=drawing.board??defaultBoard;
+    const candidates=[80,120,160].flatMap(d=>[[0,d],[0,-d],[d,0],[-d,0],[d,d],[-d,d],[d,-d],[-d,-d]])
+      .map(([x,y])=>({point:snap({x:origin.x+x,y:origin.y+y}),base:drawing}));
+    if(size.height<=8032){
+      const base={...drawing,board:{...size,height:size.height+160}};
+      for(const x of [origin.x,100,size.width-100])candidates.push({point:snap({x,y:size.height+65}),base});
+    }
+    for (const {point,base} of candidates) {
+      const board=base.board??defaultBoard;
+      if(point.x<40||point.y<40||point.x>board.width-40||point.y>board.height-40||!canPlace(base,point))continue;
+      try {
+        const next = copyDetachedDrawingComponent(base,id,point);
+        const componentId = next.topology.components.at(-1)!.id;
+        if (!commit(next, undefined, { kind: "detached-copy", componentId })) continue;
+        chooseSharedTool(null);
+        select(componentId, next);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    setConflict("collision");
+    return false;
   }
 
-  function parallelPointer(event: PointerEvent<SVGSVGElement>) {
-    const hit = event.target as Element;
-    const endpoint = hit.closest("[data-circuit-terminal]")?.getAttribute("data-circuit-terminal");
-    if (endpoint) parallelEndpoint(endpoint);
-    else parallelHit(hit, true);
-  }
-  function commit(next: Drawing, supplied?: Routing) {
+  function commit(next: Drawing, supplied?: Routing, change?: CircuitDocumentChange) {
     if (!clearGeometry(next)) {
       setConflict("collision");
       return false;
@@ -220,14 +224,14 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
       return false;
     }
     if (next === drawing && planned === routing) return true;
-    return record({ ...snapshot, drawing: next, routing: planned });
+    return record({ ...snapshot, drawing: next, routing: planned }, change);
   }
-  function record(next: Snapshot) {
+  function record(next: Snapshot, change?: CircuitDocumentChange) {
     stopOptimization();
     if (onDocumentChange) {
       try {
         const document = serializeCircuit(next.drawing, next.settings, next.title);
-        if (onDocumentChange(document)) setCalculated({ topology: next.drawing.topology, document });
+        if (onDocumentChange(document, change)) setCalculated({ topology: next.drawing.topology, document });
       } catch {
         setConflict("fileError");
         return false;
@@ -238,6 +242,7 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     redo.current = [];
     setSnapshot(next);
     setConflict(null);
+    setParameterError(undefined);
     return true;
   }
   function updateSettings<Setting extends keyof CircuitSettings>(key: Setting, value: CircuitSettings[Setting]) {
@@ -260,29 +265,27 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     setSnapshot(previous);
     onDocumentChange?.(serializeCircuit(previous.drawing, previous.settings, previous.title));
   }
-  function choose(endpoint: string) {
-    if (!wireStart) return setWireStart(endpoint);
-    if (wireStart === endpoint) return setWireStart(null);
-    try {
-      if (commit(wireDrawing(drawing, wireStart, endpoint))) setWireStart(null);
-    } catch {
-      setConflict("routeError");
-    }
-  }
-  function select(id: string | null) {
+  function select(id: string | null, activeDrawing = drawing) {
+    if (id !== selected) setParameterError(undefined);
     setSelected(id);
-    extension?.onSelect?.(id, drawing);
+    extension?.onSelect?.(id, activeDrawing);
+  }
+  function chooseSharedTool(next: typeof tool) {
+    if (extensionActive) extension?.onCancel?.();
+    chooseTool(next);
   }
   function chooseTool(next: typeof tool) {
     stopOptimization();
+    setParameterError(undefined);
     gesture.current = null;
     setPreview(null);
     setTool(next);
-    resetParallel();
+    setFirstPoint("");
+    setAttachmentId("");
+    setShowPoints(false);
     setLineStart(null);
     select(null);
     setSelectionWire(null);
-    setWireStart(null);
     setConflict(null);
   }
   const drawingLayer = useRef<SVGGElement>(null);
@@ -297,6 +300,22 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
   const clipboard = useRef<string | null>(null);
   const confirmClear = useRef<HTMLDialogElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const lastDiagnosticFocus = useRef<boolean | number | undefined>(undefined);
+  useEffect(() => {
+    if (!diagnosticFocus) { lastDiagnosticFocus.current = undefined; return; }
+    if (!ready || !diagnostic || diagnosticFocus === lastDiagnosticFocus.current) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const component = Array.from(viewport.querySelectorAll<SVGGElement>("[data-component-id]"))
+      .find(item => diagnostic.elementIds.includes(item.getAttribute("data-component-id") ?? ""));
+    const terminal = Array.from(viewport.querySelectorAll<SVGGElement>("[data-circuit-point-terminal]"))
+      .find(item => diagnostic.terminalIds.includes(item.getAttribute("data-circuit-point-terminal") ?? ""));
+    const target = component ?? terminal;
+    if (!target) return;
+    lastDiagnosticFocus.current = diagnosticFocus;
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    target.focus({ preventScroll: true });
+  }, [diagnostic, diagnosticFocus, ready]);
   const optimization = useRef<Worker | null>(null);
   const [optimizing, setOptimizing] = useState(false);
   useEffect(() => () => optimization.current?.terminate(), []);
@@ -414,8 +433,7 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
       if (file.size > maxCircuitFileBytes) throw Error("file-limit");
       const parsed = parseCircuit(await file.text());
       if (sequence !== importSequence.current) return;
-      record(parsed);
-      chooseTool(null);
+      if (record(parsed, { kind: "import" })) chooseTool(null);
     } catch {
       if (sequence === importSequence.current) setConflict("fileError");
     }
@@ -441,7 +459,7 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
       if (event.button !== 0) return;
       const part = (event.target as Element).closest("[data-component-id]")?.getAttribute("data-component-id");
       const start = point(event);
-      if (part && start) gesture.current = { pointer: event.pointerId, component: part, terminal: null, wire: null, start, origin: start };
+      if (part && start) gesture.current = { pointer: event.pointerId, component: part, connection: null, wire: null, start, origin: start };
       return;
     }
     if (event.pointerType === "touch") {
@@ -459,12 +477,12 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     if (!at) return;
     stopOptimization();
     const element = event.target as Element;
-    if (element.closest("[data-line-start]") && tool !== "wire") return;
-    const terminal = element.closest("[data-circuit-terminal]")?.getAttribute("data-circuit-terminal") ?? null;
+    if (element.closest("[data-line-start]")) return;
+    const connection = element.closest("[data-circuit-point]")?.getAttribute("data-circuit-point") ?? null;
     const wire = element.closest("[data-circuit-wire]")?.getAttribute("data-circuit-wire") ?? null;
     const target = element.closest("[data-component-id]")?.getAttribute("data-component-id") ?? null;
     gesture.current = {
-      pointer: event.pointerId, component: target, terminal, wire, start: at, origin: target ? drawing.positions[target] : at,
+      pointer: event.pointerId, component: target, connection, wire, start: at, origin: target ? drawing.positions[target] : at,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     setConflict(null);
@@ -483,7 +501,7 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     const held = gesture.current;
     const at = point(event);
     if (!held) extension?.onHover?.(event, at);
-    if (positionsLocked || tool === "wire" || !held?.component || drawing.positions[held.component].pinned || held.pointer !== event.pointerId || !at) return;
+    if (positionsLocked || held?.connection || !held?.component || drawing.positions[held.component].pinned || held.pointer !== event.pointerId || !at) return;
     if (Math.hypot(at.x - held.start.x, at.y - held.start.y) < 4) {
       setPreview(null);
       return;
@@ -496,58 +514,6 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
       [id]: { ...drawing.positions[id], ...destination },
     } };
     setConflict(clearGeometry(candidate) ? null : "collision");
-  }
-
-  function finishWireDrag(event: PointerEvent<SVGSVGElement>, from: string, at: Point) {
-    const hit = document.elementFromPoint(event.clientX, event.clientY);
-    if (!hit || !event.currentTarget.contains(hit)) return;
-    const endpoint = hit.closest("[data-circuit-terminal]")?.getAttribute("data-circuit-terminal");
-    if (endpoint === from) return;
-    if (!endpoint && hit.closest("[data-component-id], [data-circuit-wire]")) {
-      setConflict("routeError");
-      return;
-    }
-
-    const destination = snap(at);
-    if (!endpoint && [...ports.values()].some(({ pin }) => pin.x === destination.x && pin.y === destination.y)) {
-      setConflict("collision");
-      return;
-    }
-    try {
-      const next = endpoint ? drawing : junctionAt(drawing, destination);
-      const to = endpoint ?? next.topology.junctions.at(-1)!;
-      if (commit(wireDrawing(next, from, to))) setWireStart(null);
-    } catch {
-      setConflict("routeError");
-    }
-  }
-
-  function finishShuntDrag(event: PointerEvent<SVGSVGElement>, kind: PartKind, from: string) {
-    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-circuit-terminal]");
-    if (!hit || !event.currentTarget.contains(hit)) return;
-    const to = hit.getAttribute("data-circuit-terminal");
-    const a = ports.get(from)?.pin, b = to && ports.get(to)?.pin;
-    if (!to || from === to || !a || !b) return;
-
-    const center = snap({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-    if (!canPlace(drawing, center)) {
-      setConflict("collision");
-      return;
-    }
-    const rotation = Math.abs(b.y - a.y) > Math.abs(b.x - a.x)
-      ? (a.y < b.y ? 90 : 270)
-      : (a.x < b.x ? 0 : 180);
-    try {
-      const placed = placeComponent(drawing, kind, center);
-      const part = placed.topology.components.at(-1)!;
-      const oriented = {
-        ...placed, positions: { ...placed.positions, [part.id]: { ...placed.positions[part.id], rotation } },
-      };
-      const [input, output] = part.terminals;
-      if (commit(wireDrawing(wireDrawing(oriented, from, input), output, to))) select(part.id);
-    } catch {
-      setConflict("routeError");
-    }
   }
 
   function finish(event: PointerEvent<SVGSVGElement>) {
@@ -569,21 +535,14 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     setPreview(null);
     if (!at) return;
     const moved = Math.hypot(at.x - held.start.x, at.y - held.start.y) >= 4;
+    if (held.connection) {
+      if (!moved) choosePoint(held.connection);
+      return;
+    }
     if (!moved && extension?.onTap?.(at, drawing)) return;
     if (!moved) {
       extension?.onBoardClick?.(held.component);
       if (held.component) select(held.component);
-    }
-    if (tool === "wire") {
-      if (held.terminal) {
-        if (moved) finishWireDrag(event, held.terminal, at);
-        else choose(held.terminal);
-      }
-      return;
-    }
-    if (moved && held.terminal && tool && tool !== "junction" && tool !== "line") {
-      finishShuntDrag(event, tool, held.terminal);
-      return;
     }
     if (!positionsLocked && held.component && moved && !drawing.positions[held.component].pinned) {
       const id = held.component;
@@ -611,15 +570,17 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
         const coincides = [...ports.values()].some(({ pin }) => pin.x === location.x && pin.y === location.y);
         if (blocked || coincides) return setConflict("collision");
         const next = held.wire ? splitWireAt(drawing, held.wire, location) : junctionAt(drawing, location);
-        if (commit(next)) setTool(null);
+        if (commit(next, undefined, { kind: "point-edit" })) setTool(null);
         return;
       }
       if (tool === "line") {
         if (!lineStart) { setLineStart(destination); return; }
         try {
           const next = placeLine(drawing, lineStart, destination);
-          if (commit(next)) {
-            setSelected(next.topology.components.at(-1)!.id);
+          const componentId=next.topology.components.at(-1)!.id;
+          const detached=extension?.pointMounted && extension.pointDetachedPlacement;
+          if (commit(next, undefined, detached ? {kind:"detached-copy",componentId} : {kind:"point-edit"})) {
+            setSelected(componentId);
             setLineStart(null);
           }
         } catch {
@@ -627,26 +588,14 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
         }
         return;
       }
-      let next: Drawing;
-      if (held.wire) {
-        const path = routing.paths[held.wire];
-        const margin = tool === "diode" ? 16 : 36;
-        const segment = path.slice(1).map((b, i) => [path[i], b] as const).find(([a, b]) =>
-          a.x === b.x ? Math.abs(a.x - at.x) < 8 && at.y >= Math.min(a.y, b.y) + margin && at.y <= Math.max(a.y, b.y) - margin :
-            Math.abs(a.y - at.y) < 8 && at.x >= Math.min(a.x, b.x) + margin && at.x <= Math.max(a.x, b.x) - margin);
-        if (!segment) return setConflict("routeError");
-        const [a, b] = segment;
-        const vertical = a.x === b.x;
-        const onWire = vertical ? { x: a.x, y: destination.y } : { x: destination.x, y: a.y };
-        if (!canPlace(drawing, onWire, undefined, tool === "diode" ? 53 : 76)) return setConflict("collision");
-        const rotation = vertical ? (a.y < b.y ? 90 : 270) : (a.x < b.x ? 0 : 180);
-        next = insertInWire(drawing, held.wire, tool, onWire, rotation);
-      } else {
-        if (!canPlace(drawing, destination)) return setConflict("collision");
-        next = placeComponent(drawing, tool, destination);
-      }
-      if (!commit(next)) return;
-      setSelected(next.topology.components.at(-1)!.id);
+      if (first || held.wire) return setConflict("selectPointHandle");
+      if (!canPlace(drawing, destination)) return setConflict("collision");
+      const next = placeComponent(drawing, tool, destination);
+      const componentId = next.topology.components.at(-1)!.id;
+      const detached = extension?.pointDetachedPlacement && !!drawing.extension;
+      if (detached) next.positions[componentId] = { ...next.positions[componentId], pinned: true };
+      if (!commit(next, undefined, detached ? { kind: "detached-copy", componentId } : { kind: "point-edit" })) return;
+      setSelected(componentId);
     }
   }
 
@@ -667,47 +616,68 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     if (!selected) return;
     const current = drawing.positions[selected];
     if (current.pinned) return;
-    commit({ ...drawing, positions: {
-      ...drawing.positions, [selected]: { ...current, rotation: (current.rotation + 90) % 360 },
-    } });
+    const rotation=(current.rotation+90)%360;
+    const step=alignToGrid?grid:6;
+    const offsets=[{x:0,y:0},...[step,2*step,3*step,4*step].flatMap(distance=>[
+      {x:0,y:distance},{x:0,y:-distance},{x:distance,y:0},{x:-distance,y:0},
+      {x:distance,y:distance},{x:-distance,y:distance},{x:distance,y:-distance},{x:-distance,y:-distance},
+    ])];
+    const size=drawing.board??defaultBoard;
+    for(const offset of offsets){
+      const x=current.x+offset.x,y=current.y+offset.y;
+      if(x<40||y<40||x>size.width-40||y>size.height-40)continue;
+      const next={...drawing,positions:{...drawing.positions,[selected]:{...current,x,y,rotation}}};
+      if(!clearGeometry(next))continue;
+      const route=routeDrawing(next,next.topology.wires,routing);
+      if(!route.unrouted.length){commit(next,route,{kind:"geometry"});return;}
+    }
+    setConflict("routeError");
   }
 
   function remove() {
     if (!selected) return;
-    const positions = { ...drawing.positions };
-    delete positions[selected];
-    commit({ ...drawing, topology: removeComponent(drawing.topology, selected), positions });
-    setSelected(null);
+    try {
+      if (commit(removeDrawingDeviceOpen(drawing, selected), undefined, { kind: "point-edit" })) select(null);
+    } catch {
+      setConflict("routeError");
+    }
   }
 
   const selectedItem = drawing.topology.components.find(item => item.id === selected);
   const parameters = selectedItem ? Object.entries({ ...parts[selectedItem.kind as PartKind].parameters, ...selectedItem.parameters }) : [];
-  function saveParameter(name: string, previous: Parameter, raw: string | boolean) {
-    if (!selectedItem || typeof raw === "string" && !raw.trim()) return;
-    const value = typeof raw === "boolean" ? raw : Number(raw);
-    if (typeof value === "number" && !validPartParameter(name, value)) return;
-    if (previous === value && Object.hasOwn(selectedItem.parameters, name)) return;
-    commit({ ...drawing, topology: { ...drawing.topology, components: drawing.topology.components.map(item =>
+  const activeParameterError = parameterError?.diagnostic.elementIds[0] === selected ? parameterError : undefined;
+  function parameterLabel(name: string) {
+    return parameters.length === 1 || name === "ohm" ? copy.parameter : copy.parameterLabels[name as keyof typeof copy.parameterLabels];
+  }
+  function saveParameter(name: string, previous: Parameter, raw: string | boolean): boolean {
+    if (!selectedItem) return false;
+    const value = typeof raw === "boolean" ? raw : raw.trim() ? Number(raw) : NaN;
+    if (typeof value === "number" && !validPartParameter(name, value)) {
+      setParameterError({ name, label: parameterLabel(name) ?? name,
+        diagnostic: makeCircuitDiagnostic("editor", "invalid-component-parameter", "parameter", "editing", {
+          elementIds: [selectedItem.id], measured: Number.isFinite(value) ? value : undefined,
+        }),
+      });
+      return false;
+    }
+    setParameterError(undefined);
+    if (previous === value && Object.hasOwn(selectedItem.parameters, name)) return true;
+    return commit({ ...drawing, topology: { ...drawing.topology, components: drawing.topology.components.map(item =>
       item === selectedItem ? { ...item, parameters: { ...item.parameters, [name]: value } } : item) } }, routing);
   }
 
+  const availableParts=mode.availableParts(drawing).filter(kind=>kind!=="bridge"&&kind!=="open");
+  if(extension?.pointMounted&&mode.id==="transient-line"&&!availableParts.includes("line")
+    &&drawing.topology.components.filter(part=>part.kind==="line").length<6)availableParts.push("line");
   const mainTools = (
     <div className="circuit-toolbar circuit-main-tools" role="group" aria-label={copy.tools}>
-      <button type="button" aria-pressed={tool === null} onClick={() => chooseTool(null)}>{copy.select}</button>
-      {mode.availableParts(drawing).map(kind => <button type="button" key={kind} data-circuit-tool={kind}
-        aria-pressed={tool === kind} onClick={() => chooseTool(kind)} draggable
-          onPointerDown={event => trackPalettePointer(event, kind)}
-        onDragStart={event => {
-          chooseTool(kind); setParallelEnabled(true);
-          event.dataTransfer.setData("application/x-electrotutor-part", kind);
-          event.dataTransfer.effectAllowed = "copy";
-        }}>
-        {copy.kinds[kind]}
-      </button>)}
-      {pendingKind && <button type="button" data-parallel-toggle aria-pressed={parallelActive}
-        onClick={() => { resetParallel(); setParallelEnabled(!parallelActive); }}>{copy.parallel}</button>}
-      <button type="button" aria-pressed={tool === "wire"} onClick={() => chooseTool("wire")}>{copy.wire}</button>
-      <button type="button" aria-pressed={tool === "junction"} onClick={() => chooseTool("junction")}>{copy.junction}</button>
+      <button type="button" aria-pressed={tool === null && !extensionActive} onClick={() => chooseSharedTool(null)}>{copy.select}</button>
+      {availableParts.map(kind =>
+        <button type="button" key={kind} data-circuit-tool={kind} aria-pressed={tool === kind}
+          onClick={() => chooseSharedTool(kind)}>{copy.kinds[kind]}</button>)}
+      {pointEditing && <button type="button" data-circuit-edit-points aria-pressed={showPoints}
+        onClick={() => { setFirstPoint(""); setShowPoints(!showPoints); setConflict(null); }}>{copy.showPoints}</button>}
+      <button type="button" aria-pressed={tool === "junction"} onClick={() => chooseSharedTool(tool === "junction" ? null : "junction")}>{copy.junction}</button>
       {mode.example ? <button type="button" onClick={() => {
         const demo = parseCircuit(mode.createDefaultDocument());
         if (commit(demo.drawing, demo.routing)) chooseTool(null);
@@ -745,13 +715,18 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
 
   return <section className="circuit-editor" data-circuit-editor data-circuit-mode={mode.id} data-embedded={embedded || undefined} data-ready={ready} data-inspect-only={inspectOnly || undefined} data-positions-locked={positionsLocked || undefined} onKeyDown={event => {
     if (inspectOnly) return;
-    if (event.key === "Escape") { chooseTool(null); extension?.onCancel?.(); }
+    if (event.key === "Escape") {
+      if (first && !extensionActive) { setFirstPoint(""); setConflict(null); }
+      else { chooseTool(null); extension?.onCancel?.(); }
+    }
     if ((event.ctrlKey || event.metaKey) && !(event.target as Element).closest("input, textarea, [contenteditable]")) {
       const focusedPart = (event.target as Element).closest("[data-component-id]")?.getAttribute("data-component-id");
       if (event.key.toLowerCase() === "c") clipboard.current = focusedPart ?? selected;
-      if (event.key.toLowerCase() === "v" && clipboard.current) {
+      if (event.key.toLowerCase() === "v" && clipboard.current && !extensionActive) {
         const origin = drawing.positions[clipboard.current];
-        if (origin && extension?.onCopy?.(clipboard.current, drawing, snap({ x: origin.x, y: origin.y + 80 }))) event.preventDefault();
+        const copied = origin && (extension?.pointMounted ? pasteGraphCopy(clipboard.current, origin) :
+          extension?.onCopy?.(clipboard.current, drawing, snap({ x: origin.x, y: origin.y + 80 })));
+        if (copied) event.preventDefault();
       }
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" &&
@@ -766,62 +741,55 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     {!inspectOnly && !embedded && mainTools}
     <div ref={viewportRef} className="circuit-viewport" data-circuit-nets={JSON.stringify(nets)}>
       <svg data-circuit-board data-network-canvas={embedded || undefined} data-zoom={zoom} data-placing={tool !== null || extension?.placing || undefined} aria-label={copy.board}
-        viewBox={`0 0 ${plannedDrawing?.board?.width ?? boardWidth} ${plannedDrawing?.board?.height ?? boardHeight}`} preserveAspectRatio="xMinYMin meet" style={{ width: `${zoom * 100}%` }}
-        onPointerDown={parallelActive ? event => event.preventDefault() : extension?.onStroke?.start ?? start}
-        onPointerMove={parallelActive ? event => {
-          if (parallelHoverEnabled && event.pointerType === "mouse") parallelHit(event.target as Element);
-        } : extension?.onStroke?.move ?? drag}
-        onPointerLeave={event => {
-          extension?.onHover?.(event, null);
-          if (parallelActive && parallelHoverEnabled) {
-            setParallelRegions([]); setParallelRegion(null); setParallelStart(""); setParallelEnd("");
-          }
-        }}
-        onPointerUp={parallelActive ? parallelPointer : extension?.onStroke?.finish ?? finish}
+        viewBox={`0 0 ${boardWidth} ${boardHeight}`} preserveAspectRatio="xMinYMin meet" style={{ width: `${zoom * 100}%` }}
+        onPointerDown={extension?.onStroke?.start ?? start}
+        onPointerMove={extension?.onStroke?.move ?? drag}
+        onPointerLeave={event => extension?.onHover?.(event, null)}
+        onPointerUp={extension?.onStroke?.finish ?? finish}
         onPointerCancel={extension?.onStroke?.cancel ?? cancel}
-        onLostPointerCapture={extension?.onStroke?.cancel ?? cancel}
-        onDragOver={event => {
-          if (!parallelActive) return;
-          event.preventDefault(); event.dataTransfer.dropEffect = "copy"; parallelHit(event.target as Element);
-        }}
-        onDrop={event => {
-          if (!parallelActive) return;
-          event.preventDefault();
-          const hit = document.elementFromPoint(event.clientX, event.clientY);
-          parallelHit(hit && event.currentTarget.contains(hit) ? hit : event.currentTarget, true);
-        }}>
+        onLostPointerCapture={extension?.onStroke?.cancel ?? cancel}>
         <defs><pattern id="circuit-grid" width={grid} height={grid} patternUnits="userSpaceOnUse">
           <circle cx="1" cy="1" r=".7" fill="#a6b4c4" />
         </pattern></defs>
         <g ref={drawingLayer} className={embedded ? "network-schematic-drawing" : undefined}>
           {lineStart && <circle cx={lineStart.x} cy={lineStart.y} r="5" fill="#117bb1" />}
-          {showGrid && <rect width={plannedDrawing?.board?.width ?? boardWidth} height={plannedDrawing?.board?.height ?? boardHeight} fill="url(#circuit-grid)" />}
+          {showGrid && <rect width={boardWidth} height={boardHeight} fill="url(#circuit-grid)" />}
           {drawing.topology.wires.map(({ id, from, to }) => {
-            const points = parallelPlan?.ok ? parallelPlan.routing.paths[id] : previewRoutes?.paths[id] ?? routing.paths[id];
+            const points = previewRoutes?.paths[id] ?? routing.paths[id];
             return points && <polyline key={id} data-circuit-wire={id}
-              data-parallel-region={parallelActive && regionIsCurrent && parallelRegion?.wireIds.includes(id) || undefined}
               data-wire-endpoint={[from, to].find(value => value.includes(":"))} data-wire-selected={selectionWire === id}
+              role={inspectOnly?undefined:"button"} tabIndex={inspectOnly?undefined:0}
+              aria-label={inspectOnly?undefined:(language==="ru"?"Провод ":"Провід ")+id}
+              onKeyDown={event=>{
+                if(inspectOnly||event.key!=="Enter"&&event.key!==" ")return;
+                event.preventDefault();
+                chooseSharedTool(null);
+                select(null);
+                setSelectionWire(id);
+              }}
               {...extension?.describeWire?.(id, drawing)} points={points.map(p => p.x + "," + p.y).join(" ")} />;
           })}
           <ZigzagResistors.Provider value={zigzag}>
             {drawing.topology.components.map(item => {
               const { rotation, span, ...stored } = drawing.positions[item.id];
               const reading = calculated?.topology === drawing.topology && calculated.document === activeDocument ? readings?.get(item.id) : undefined;
-              const { x, y } = plannedDrawing?.positions[item.id] ?? (preview?.id === item.id ? preview : stored);
+              const { x, y } = preview?.id === item.id ? preview : stored;
               const closed = extension?.partClosed?.(item.id, drawing) ?? (item.kind === "switch" ? item.parameters.closed === true : undefined);
               return <g key={item.id} data-component-id={item.id}
-                data-parallel-target={targetIds.has(item.id) || undefined}
-                data-parallel-region={parallelActive && regionIsCurrent && parallelRegion?.componentIds.includes(item.id) || undefined} data-rotation={rotation} data-closed={closed}
+                data-circuit-diagnostic-element={(diagnostic?.severity === "error" && diagnostic.elementIds.includes(item.id)
+                  || activeParameterError?.diagnostic.elementIds.includes(item.id)) || undefined}
+                data-rotation={rotation} data-closed={closed}
                 data-line-section={item.kind === "line" ? item.id : undefined}
                 role="button" tabIndex={0} aria-label={item.kind === "line" ? item.id + (language === "ru" ? " · линия" : " · лінія") : item.id}
                 onKeyDown={event => {
                   if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault(); if (parallelActive) selectParallelPart(item.id); else select(item.id);
+                    event.preventDefault(); select(item.id);
                   }
                 }}
                 {...extension?.describePart?.(item.id, drawing)}
                 transform={`translate(${x} ${y})`} className={selected === item.id ? "circuit-selected" : undefined}>
-                <rect x="-36" y="-29" width="72" height="58" rx="8" className="circuit-component-hit" />
+                <rect x="-36" y="-29" width="72" height="58" rx="8" className="circuit-component-hit"
+                  style={item.kind==="open"&&nets.some(net=>item.terminals.every(pin=>net.includes(pin)))?{pointerEvents:"none"}:undefined} />
                 <g transform={`rotate(${rotation})`} data-line-angle={item.kind === "line" ? rotation : undefined}><Glyph kind={item.kind as PartKind} span={span} ground={extension?.groundPart?.(item.id)} closed={closed}
                   reversed={item.parameters.reversed === true} renderGlyph={mode.renderGlyph}
                   negativeSource={Number(item.parameters.voltageV ?? item.parameters.currentA ?? 0) < 0} /></g>
@@ -832,67 +800,40 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
               </g>;
             })}
           </ZigzagResistors.Provider>
-          {parallelPlan?.ok && <g data-parallel-preview pointerEvents="none">
-            {parallelPlan.drawing.topology.wires.filter(wire => !drawing.topology.wires.some(source => source.id === wire.id))
-              .map(wire => <polyline key={wire.id} points={parallelPlan.routing.paths[wire.id]?.map(p => `${p.x},${p.y}`).join(" ")} />)}
-            {(() => {
-              const part = parallelPlan.drawing.topology.components.find(part => part.id === parallelPlan.componentId)!;
-              const position = parallelPlan.drawing.positions[part.id];
-              return <g transform={`translate(${position.x} ${position.y})`}>
-                <g transform={`rotate(${position.rotation})`}>
-                  <ZigzagResistors.Provider value={zigzag}>
-                    <Glyph kind={part.kind as PartKind} span={position.span} renderGlyph={mode.renderGlyph}
-                      closed={part.parameters.closed === true} reversed={part.parameters.reversed === true}
-                      ground={extension?.groundPart?.(part.id)}
-                      negativeSource={Number(part.parameters.voltageV ?? part.parameters.currentA ?? 0) < 0} />
-                  </ZigzagResistors.Provider>
-                </g>
-                <text y="-25" textAnchor="middle">{part.id}</text>
-              </g>;
-            })()}
-          </g>}
+          {!preview && !extension?.placing && !extension?.onStroke && [...structuralJunctions].map(id => {
+            const pin = ports.get(id)?.pin;
+            return pin && <circle key={id} data-circuit-junction={id} className="circuit-structural-point"
+              cx={pin.x} cy={pin.y} r="3" pointerEvents="none" />;
+          })}
           {extension?.overlay?.(drawing)}
-          {[...ports].filter(([, port]) => parallelActive || tool === "wire" || !port.owner && !extension?.boardTool).map(([id, { pin, owner }]) =>
-            <g key={id} data-circuit-terminal={id} className="circuit-pin"
-              role={parallelActive ? "button" : undefined} tabIndex={parallelActive ? 0 : undefined}
-              aria-label={parallelActive ? id : undefined}
+          {pointEditing && !preview && points.map(({ id, netId, target, marker }) => {
+            const endpoint = target.kind === "terminal" ? target.terminalId : target.kind === "junction" ? target.junctionId : undefined;
+            if (attachment && target.kind === "terminal" && ports.get(target.terminalId)?.owner === attachment) return null;
+            const affected = target.kind === "terminal" && diagnostic?.severity === "error" && diagnostic.terminalIds.includes(target.terminalId);
+            if (!handlesExposed && !affected && (!endpoint || connectedEndpoints.has(endpoint) && !structuralJunctions.has(endpoint))) return null;
+            const chosen = first?.id === id;
+            const available = !first || chosen || netId !== first.netId;
+            const label = `${target.kind === "terminal" ? copy.terminal : target.kind === "junction" ? copy.junction : copy.wire} ${endpoint ?? (target.kind === "wire" ? target.wireId : "")}`;
+            return <g key={id} className="circuit-pin" role="button" tabIndex={0} aria-label={label} aria-pressed={chosen}
+              data-circuit-point={id} data-circuit-point-terminal={target.kind === "terminal" ? target.terminalId : undefined}
+              data-circuit-terminal={endpoint} data-circuit-point-selected={chosen || undefined}
+              data-circuit-diagnostic-terminal={affected || undefined}
+              data-circuit-point-available={available || undefined}
               onKeyDown={event => {
-                if (parallelActive && (event.key === "Enter" || event.key === " ")) {
-                  event.preventDefault(); event.stopPropagation(); parallelEndpoint(id);
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  choosePoint(id);
                 }
               }}>
-              <circle cx={pin.x} cy={pin.y} r="12" fill="transparent" />
-              <circle cx={pin.x} cy={pin.y} r={owner ? 4 : 5} fill={id === wireStart ? "#117bb1" : owner ? "#fff" : "#172d42"}
-                stroke="#172d42" strokeWidth="1.5" />
-            </g>)}
+              <title>{label}</title>
+              <circle cx={marker.x} cy={marker.y} r="10" fill="transparent" />
+              <circle cx={marker.x} cy={marker.y} r="3.5" className="circuit-point-dot" pointerEvents="none" />
+            </g>;
+          })}
         </g>
       </svg>
     </div>
-    {parallelActive && <div className="circuit-parallel-controls" data-parallel-controls>
-      <p>{copy.parallelHelp}</p>
-      <div className="circuit-toolbar">
-        <label>{copy.boundaryA}<select aria-label={copy.boundaryA} value={parallelStart}
-          onChange={event => selectParallelBoundaries(event.target.value, parallelEnd)}>
-          <option value="">—</option>{nets.map(net => <option value={net[0]} key={net[0]}>{net.join(" = ")}</option>)}
-          {parallelStart && !nets.some(net => net[0] === parallelStart) && <option value={parallelStart}>{parallelStart}</option>}
-        </select></label>
-        <label>{copy.boundaryB}<select aria-label={copy.boundaryB} value={parallelEnd}
-          onChange={event => selectParallelBoundaries(parallelStart, event.target.value)}>
-          <option value="">—</option>{nets.map(net => <option value={net[0]} key={net[0]}>{net.join(" = ")}</option>)}
-          {parallelEnd && !nets.some(net => net[0] === parallelEnd) && <option value={parallelEnd}>{parallelEnd}</option>}
-        </select></label>
-      </div>
-      {regionIsCurrent && parallelRegions.length > 1 && <fieldset><legend>{copy.parallelChoice}</legend>
-        {parallelRegions.map(region => <label key={region.id}><input type="radio" name="parallel-region"
-          checked={parallelRegion?.id === region.id} onChange={() => setParallelRegion(region)} />
-          {region.componentIds.join(" · ")}</label>)}
-      </fieldset>}
-      <p role="status">{!regionIsCurrent ? copy.parallelStale : parallelRegion ? parallelPlan?.ok
-        ? copy.parallelPreview + " " + parallelRegion.componentIds.join(" · ") : copy.routeError
-        : parallelStart && parallelEnd && !parallelRegions.length ? copy.parallelInvalid : copy.parallelChoose}</p>
-      <button type="button" data-parallel-apply disabled={!parallelPlan?.ok} onClick={applyParallel}>{copy.parallelApply}</button>
-      <button type="button" onClick={resetParallel}>{copy.parallelCancel}</button>
-    </div>}
     {afterBoard}
     {!inspectOnly && embedded && mainTools}
     {extension?.inspector?.(drawing, selected)}
@@ -941,18 +882,26 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
         <input type="checkbox" checked={value} onChange={event => saveParameter(name, value, event.target.checked)} /> {name === "closes" ? copy.closes : name === "reversed" ? copy.reversed : copy.closed}
       </label> : <form key={selected + name} onSubmit={event => {
         event.preventDefault();
-        const field = new FormData(event.currentTarget).get("nominal");
-        if (typeof field === "string") saveParameter(name, value, field);
+        event.currentTarget.querySelector<HTMLInputElement>("input[name=nominal]")?.blur();
       }}>
-        <label>{(parameters.length === 1 || name === "ohm") ? copy.parameter : copy.parameterLabels[name as keyof typeof copy.parameterLabels]}
+        <label>{parameterLabel(name)}
           <input key={String(value)} name="nominal" type="number" step="any"
-            defaultValue={String(value)} onBlur={event => saveParameter(name, value, event.target.value)} />
+            defaultValue={String(value)} aria-invalid={activeParameterError?.name === name || undefined}
+            onChange={() => { if (activeParameterError?.name === name) setParameterError(undefined); }}
+            onBlur={event => {
+              if (!saveParameter(name, value, event.target.value)) event.currentTarget.value = String(value);
+            }} />
         </label>
       </form>)}
       {selectionWire && <button type="button" onClick={() => {
-        if (commit({ ...drawing, topology: disconnect(drawing.topology, selectionWire) })) setSelectionWire(null);
+        if (commit({ ...drawing, topology: disconnect(drawing.topology, selectionWire) }, undefined, { kind: "point-edit" })) setSelectionWire(null);
       }}>{copy.remove} {selectionWire}</button>}
-      {selected && <><button type="button" disabled={drawing.positions[selected].pinned} onClick={rotate}>{copy.rotate}</button>
+      {selected && extension?.detachedIds?.includes(selected) && <button type="button" data-circuit-attach-detached
+        aria-pressed={attachment === selected} onClick={() => {
+          chooseSharedTool(null);
+          if (attachment !== selected) { setAttachmentId(selected); setSelected(selected); }
+        }}>{language === "ru" ? "Подключить" : "Приєднати"}</button>}
+      {selected && selectedItem && <><button type="button" disabled={drawing.positions[selected].pinned} onClick={rotate}>{copy.rotate}</button>
         {!positionsLocked && <button type="button" aria-pressed={!!drawing.positions[selected].pinned} onClick={() => {
           const p = drawing.positions[selected];
           commit({ ...drawing, positions: { ...drawing.positions, [selected]: { ...p, pinned: !p.pinned } } }, routing);
@@ -961,13 +910,14 @@ export default function CircuitEditor({ language, embedded = false, showTitle = 
     </div>}
     {!inspectOnly && mode.id !== "power-system" && <EquivalentCircuit drawing={drawing} language={language} modeId={mode.id}
       renderCircuit={document => <CircuitEditor language={language} embedded inspectOnly activeDocument={document} />} />}
-    {tool === "wire" && <select aria-label={wireStart ? copy.selectEnd : copy.selectStart} value=""
-      onChange={event => { if (event.target.value) choose(event.target.value); }}>
-      <option value="">{wireStart ? copy.selectEnd : copy.selectStart}</option>
-      {[...ports.keys()].map(id => <option key={id} value={id}>{id}</option>)}
-    </select>}
-    <p className="circuit-message" role="status">{conflict ? copy[conflict] : tool === "wire" ?
-      wireStart ? copy.selectEnd : copy.selectStart : tool === "line" ?
-      lineStart ? copy.selectEnd : copy.selectStart : drawing.topology.components.length ? "" : copy.blank}</p>
+    {pointEditing && first && <div className="circuit-toolbar">
+      <button type="button" onClick={() => { setFirstPoint(""); setConflict(null); }}>{copy.cancelPoints}</button>
+    </div>}
+    {activeParameterError && <p className="circuit-message" role="alert" data-circuit-diagnostic={activeParameterError.diagnostic.code}>
+      {copy.invalidParameter(selected!, activeParameterError.label, activeParameterError.diagnostic.measured)}
+    </p>}
+    <p className="circuit-message" role="status">{conflict ? copy[conflict] : first ? copy.selectEnd :
+      tool === "line" ? lineStart ? copy.selectEnd : copy.selectStart :
+        pointEditing && handlesExposed ? copy.selectStart : drawing.topology.components.length ? "" : copy.blank}</p>
   </section>;
 }

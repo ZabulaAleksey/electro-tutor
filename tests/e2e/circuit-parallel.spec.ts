@@ -20,31 +20,44 @@ async function open(page: Page, lang = "ru") {
 async function readNets(page: Page): Promise<string[][]> {
   return JSON.parse((await editor(page).locator("[data-circuit-nets]").first().getAttribute("data-circuit-nets"))!);
 }
-for (const [label, a, b, members] of [
-  ["R", "R1:a", "L1:a", ["R1"]], ["L", "L1:a", "C1:a", ["L1"]],
-  ["R-L", "R1:a", "C1:a", ["R1", "L1"]], ["whole R-L-C", "R1:a", "C1:b", ["R1", "L1", "C1"]],
+const terminal = (page: Page, id: string) => board(page).locator(`[data-circuit-point-terminal="${id}"]`);
+
+for (const [label, a, b] of [
+  ["R", "R1:a", "L1:a"], ["L", "L1:a", "C1:a"],
+  ["R-L", "R1:a", "C1:a"], ["whole R-L-C", "R1:a", "C1:b"],
 ] as const) test(`parallel section ${label} previews, commits atomically and survives JSON reload`, async ({ page }) => {
   await open(page);
   const before = await readNets(page);
   await editor(page).locator('[data-circuit-tool="r"]').click();
-  await editor(page).locator("[data-parallel-toggle]").click();
-  await editor(page).getByLabel("Начальный узел участка", { exact: true }).selectOption(a);
-  await editor(page).getByLabel("Конечный узел участка", { exact: true }).selectOption(b);
-  await expect(board(page).locator("[data-parallel-preview]")).toBeVisible();
-  await expect(board(page).locator("[data-component-id][data-parallel-region]")).toHaveCount(members.length);
+  await terminal(page, a).click();
+  await expect(terminal(page, a)).toHaveAttribute("aria-pressed", "true");
+  await expect(terminal(page, b)).toHaveAttribute("data-circuit-point-available", "true");
   await expect(board(page).locator("[data-component-id]")).toHaveCount(3);
   expect(await readNets(page)).toEqual(before);
-  await editor(page).locator("[data-parallel-apply]").click();
-  await expect(board(page).locator("[data-component-id]")).toHaveCount(4);
+  await terminal(page, b).click();
+  await expect(board(page).locator("[data-component-id]")).toHaveCount(label === "R" ? 3 : 4);
   const after = await readNets(page);
-  expect(after.find(net => net.includes(a))).toContain("R2:a");
-  expect(after.find(net => net.includes(b))).toContain("R2:b");
-  for (const net of before) expect(after.some(candidate => net.every(id => candidate.includes(id)))).toBe(true);
+  if (label === "R") {
+    expect(after).toEqual(before);
+    await editor(page).getByLabel("Выбрать", { exact: true }).selectOption("R1");
+    await expect(editor(page).getByRole("spinbutton", { name: "Номинал" })).toHaveValue("50");
+  } else {
+    expect(after.find(net => net.includes(a))).toContain("R2:a");
+    expect(after.find(net => net.includes(b))).toContain("R2:b");
+    for (const net of before) expect(after.some(candidate => net.every(id => candidate.includes(id)))).toBe(true);
+  }
+  const resistance = async (expected: string) => {
+    if (label !== "R") return;
+    await editor(page).getByLabel("Выбрать", { exact: true }).selectOption("R1");
+    await expect(editor(page).getByRole("spinbutton", { name: "Номинал" })).toHaveValue(expected);
+  };
   await editor(page).getByRole("button", { name: "Отменить", exact: true }).click();
   expect(await readNets(page)).toEqual(before);
   await expect(board(page).locator("[data-component-id]")).toHaveCount(3);
+  await resistance("100");
   await editor(page).getByRole("button", { name: "Повторить", exact: true }).click();
   expect(await readNets(page)).toEqual(after);
+  await resistance("50");
   const downloadPromise = page.waitForEvent("download");
   await editor(page).getByRole("button", { name: "Экспорт JSON", exact: true }).click();
   const file = await downloadPromise;
@@ -52,48 +65,54 @@ for (const [label, a, b, members] of [
   expect(filePath).toBeTruthy();
   await editor(page).locator('input[type="file"]').setInputFiles(filePath!);
   expect(await readNets(page)).toEqual(after);
+  await resistance("50");
 });
 
-test("palette drag offers component region, cancel preserves source, ambiguity requires a choice", async ({ page }) => {
+test("cancel preserves the source and two endpoints need no ambiguous region choice", async ({ page }) => {
   await open(page);
   const before = await readNets(page);
-  await editor(page).locator('[data-circuit-tool="r"]').dragTo(board(page).locator('[data-component-id="R1"]'));
-  await expect(editor(page).locator("[data-parallel-controls]")).toBeVisible();
-  await expect(board(page).locator("[data-parallel-preview]")).toBeVisible();
-  await expect(board(page).locator('[data-component-id="R1"]')).toHaveAttribute("data-parallel-region", "true");
-  await editor(page).getByRole("button", { name: "Отменить подключение", exact: true }).click();
+  await editor(page).locator('[data-circuit-tool="r"]').click();
+  await terminal(page, "R1:a").click();
+  await expect(terminal(page, "R1:a")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(board(page).locator('[data-circuit-point][aria-pressed="true"]')).toHaveCount(0);
   expect(await readNets(page)).toEqual(before);
   await expect(board(page).locator("[data-component-id]")).toHaveCount(3);
-  await editor(page).locator("[data-parallel-toggle]").click();
-  await editor(page).getByLabel("Начальный узел участка", { exact: true }).selectOption("R1:a");
-  await editor(page).getByLabel("Конечный узел участка", { exact: true }).selectOption("C1:b");
-  await editor(page).locator("[data-parallel-apply]").click();
+
+  const resistor = editor(page).locator('[data-circuit-tool="r"]');
+  if (await resistor.getAttribute("aria-pressed") !== "true") await resistor.click();
+  await terminal(page, "R1:a").click();
+  await terminal(page, "C1:b").click();
+  await expect(board(page).locator('[data-component-id="R2"]')).toBeVisible();
+
   await editor(page).locator('[data-circuit-tool="c"]').click();
-  await editor(page).locator("[data-parallel-toggle]").click();
-  await editor(page).getByLabel("Начальный узел участка", { exact: true }).selectOption("R1:a");
-  await editor(page).getByLabel("Конечный узел участка", { exact: true }).selectOption("C1:b");
-  await expect(editor(page).getByRole("group", { name: "Выберите участок", exact: true })).toBeVisible();
-  await expect(editor(page).locator("[data-parallel-apply]")).toBeDisabled();
-  await editor(page).getByRole("radio").last().check();
-  await expect(editor(page).locator("[data-parallel-apply]")).toBeEnabled();
+  await terminal(page, "R1:a").click();
+  await terminal(page, "C1:b").click();
+  await expect(editor(page).locator("[data-parallel-controls]")).toHaveCount(0);
+  await expect(board(page).locator("[data-component-id]")).toHaveCount(5);
+  const after = await readNets(page);
+  expect(after.find(net => net.includes("R1:a"))).toEqual(expect.arrayContaining(["R2:a", "C2:a"]));
+  expect(after.find(net => net.includes("C1:b"))).toEqual(expect.arrayContaining(["R2:b", "C2:b"]));
 });
 
-test.describe("UK touch and keyboard use the same region selection", () => {
+test.describe("UK touch and keyboard use the same point selection", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  test("selects boundaries, previews and cancels without overflow", async ({ page }) => {
+  test("selects endpoints and cancels without overflow", async ({ page }) => {
     await open(page, "uk");
-    await editor(page).locator('[data-circuit-tool="r"]').tap();
-    await editor(page).locator("[data-parallel-toggle]").tap();
-    await board(page).locator('[data-circuit-terminal="R1:a"]').tap();
-    await board(page).locator('[data-circuit-terminal="C1:b"]').tap();
-    await expect(board(page).locator("[data-parallel-preview]")).toBeVisible();
-    await editor(page).getByRole("button", { name: "Скасувати підключення", exact: true }).tap();
-    await editor(page).locator("[data-parallel-toggle]").tap();
-    await board(page).locator('[data-component-id="L1"]').focus();
-    await page.keyboard.press("Enter");
-    await expect(board(page).locator('[data-component-id="L1"]')).toHaveAttribute("data-parallel-region", "true");
-    await editor(page).locator("[data-parallel-apply]").tap();
+    const before = await readNets(page);
+    const resistor = editor(page).locator('[data-circuit-tool="r"]');
+    await resistor.tap();
+    await terminal(page, "R1:a").tap();
+    await expect(terminal(page, "R1:a")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    expect(await readNets(page)).toEqual(before);
+    if (await resistor.getAttribute("aria-pressed") !== "true") await resistor.tap();
+    await terminal(page, "L1:a").tap();
+    await terminal(page, "C1:a").press("Enter");
     await expect(board(page).locator("[data-component-id]")).toHaveCount(4);
+    const after = await readNets(page);
+    expect(after.find(net => net.includes("L1:a"))).toContain("R2:a");
+    expect(after.find(net => net.includes("C1:a"))).toContain("R2:b");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   });
 });

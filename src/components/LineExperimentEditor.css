@@ -141,35 +141,11 @@
   stroke: var(--border, #7892a8);
 }
 
-.line-experiment-part-highlight {
-  fill: var(--surface-soft, #e5f3fc);
-  stroke: var(--accent, #177598);
-  opacity: .72;
-}
-
 .line-experiment-editor .line-experiment-target {
   position: absolute;
   transform: translate(-50%, -50%);
   padding-inline: 5px;
   white-space: nowrap;
-}
-
-.line-experiment-editor .line-experiment-target:is([data-lc-canvas-marker], [data-line-spaced-marker]) {
-  box-sizing: border-box;
-  width: 44px;
-  height: 44px;
-}
-
-.line-experiment-lc-leader {
-  stroke: var(--accent, #177598);
-}
-
-.line-experiment-lc-leader line {
-  stroke-dasharray: 3 3;
-}
-
-.line-experiment-lc-leader circle {
-  fill: var(--accent, #177598);
 }
 
 .line-experiment-editor .line-experiment-object {
@@ -190,10 +166,70 @@
   border-color: transparent;
 }
 
-.line-experiment-editor .line-experiment-target[data-line-cross-endpoint] {
+.line-experiment-editor .line-experiment-connection {
+  display: grid;
+  place-items: center;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
   border-radius: 50%;
-  line-height: 1;
-  font-size: 24px;
+  padding: 0;
+  background: transparent;
+}
+
+.line-experiment-connection > span {
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--accent, #177598);
+  border-radius: 50%;
+  background: var(--surface, #fff);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.line-experiment-editor[data-line-editor-variant="variable"] .line-experiment-connection {
+  width: 44px;
+  height: 44px;
+}
+
+.line-experiment-connection:is([data-line-point-visible], :hover, :focus-visible) > span {
+  opacity: 1;
+}
+
+.line-experiment-connection[data-line-point-visible]:not([data-line-point-available]) > span {
+  opacity: .35;
+}
+
+.line-experiment-connection[data-line-point-selected] > span {
+  width: 11px;
+  height: 11px;
+  background: var(--accent, #177598);
+  box-shadow: 0 0 0 2px var(--surface, #fff);
+}
+
+.line-experiment-point-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+}
+
+.line-experiment-schematic [data-circuit-diagnostic-element] :is(path, line, circle, rect, polyline) {
+  stroke: var(--danger, #b42318);
+}
+
+.line-experiment-schematic [data-circuit-diagnostic-element] text {
+  fill: var(--danger, #b42318);
+}
+
+.line-experiment-connection[data-circuit-diagnostic-terminal] > span {
+  opacity: 1;
+  border-color: var(--danger, #b42318);
+  background: var(--danger, #b42318);
 }
 
 .line-experiment-editor-note {
@@ -222,13 +258,9 @@
 }
 .line-experiment-selection label { display: grid; gap: .15rem; font-size: .85em; }
 .line-experiment-selection input { min-width: 0; width: 8em; max-width: 100%; min-height: 40px; }
-.line-experiment-boundary { stroke: var(--accent, #177598); fill: var(--surface-soft, #e5f3fc); stroke-width: 3; }
-.line-experiment-preview { stroke: var(--accent, #177598); stroke-width: 3; stroke-dasharray: 6 4; }
 .line-experiment-editor [data-line-direct-slot] { border-style: dashed; color: var(--accent, #177598); font-weight: bold; }
-.line-experiment-editor .line-experiment-pair { margin: 6px 12px 0; }
 
 .line-experiment-palette button { touch-action: none; }
 
 .line-experiment-operation { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; padding: .45rem .65rem; }
 .line-experiment-operation button { min-height: 44px; padding: .35rem .6rem; }
-.line-experiment-schematic .line-experiment-open-wire { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 9; opacity: .75; fill: none; }

@@ -7,7 +7,7 @@ export function removeLoad(root: Load, id: string): Load {
   const children = root.children.filter(child => child.id !== id).map(child => removeLoad(child, id));
   return children.length ? { ...root, children } : { id: root.id, kind: "open" };
 }
-export function sectionBoundaries(c:Network){return boundaries(c).slice(1,-1).map((x,j)=>({x,label:`${c.sections[j].id} | ${c.sections[j+1].id}`}));}
+export function sectionBoundaries(c:Pick<Network,"sections">){return boundaries(c).slice(1,-1).map((x,j)=>({x,label:`${c.sections[j].id} | ${c.sections[j+1].id}`}));}
 
 
 export type PalettePart = "line" | "wire" | "r" | "l" | "c" | "diode" | "source" | "switch";
@@ -17,7 +17,7 @@ export function readDetached(input:unknown):DetachedPart[]{
  if(!Array.isArray(input))return [];
  const seen=new Set<string>();
  return input.filter((part):part is DetachedPart=>{
-  if(!part||typeof part.id!=="string"||!/^draft-[1-9][0-9]{0,8}$/.test(part.id)||seen.has(part.id)||
+  if(!part||typeof part.id!=="string"||!/^(?:draft-|TL|[RLCKEJDWIVSB])[1-9][0-9]{0,8}$/.test(part.id)||seen.has(part.id)||
     !partKinds.includes(part.kind)||!Number.isFinite(part.x)||!Number.isFinite(part.y)||
     Math.abs(part.x)>1e6||Math.abs(part.y)>1e6||part.rotation!==undefined&&![0,90,180,270].includes(part.rotation))return false;
   if(part.template!==undefined){

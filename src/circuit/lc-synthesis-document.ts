@@ -79,6 +79,7 @@ export function applyExactLcTopology(
   const cleaned = avoidReservedWireIds(document, { ...topology, components });
   const retained = new Set(components.map(part => part.id));
   const next = parseTopologyLabDocument(JSON.stringify({ ...document, topology: cleaned, geometry: undefined,
+    equivalents: document.equivalents?.filter(item => retained.has(item.componentId)),
     attachmentSides: document.attachmentSides.filter(hint => retained.has(hint.componentId)) }));
   if (!sameLcPortResponse(analyzeLcExperiment(document), analyzeLcExperiment(next))) throw Error("lc-transform-equivalence");
   return next;

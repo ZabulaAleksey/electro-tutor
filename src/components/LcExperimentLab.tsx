@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { diagnosticOf, makeCircuitDiagnostic, type CircuitDiagnostic } from "../circuit/diagnostic";
 import { maxCircuitFileBytes } from "../circuit/document";
 import {
-  analyzeLcEditorDocument, analyzeLcExperiment, newLcExperiment, readLcExperiment, type LcEditorAnalysis,
+  analyzeLcExperiment, evaluateLcEditorDocument, newLcExperiment, readLcExperiment, type LcEditorAnalysis,
 } from "../circuit/lc-experiment";
 import { applyCauerTopology, applyExactLcTopology, fosterTopologyDraft, type FosterTerm, type LcForm } from "../circuit/lc-synthesis-document";
 import { parseTopologyLabDocument, type TopologyLabDocument } from "../circuit/topology-session";
 import type { CircuitComponent } from "../circuit/topology";
 import { verifyLcRationalIdentity, type FosterVerification } from "../models/lc-synthesis-equivalence";
 import type { CauerElement } from "../models/reactive-cauer-i";
+import { lcNominalDiagnostic } from "../models/reactive-lc-graph";
 import { isNominal, MAX_VALUE, MIN_VALUE } from "../models/reactive-two-port";
 import type { Language } from "../types";
 import { CauerResults } from "./CauerResults";
@@ -16,12 +18,13 @@ import LineExperimentEditor from "./LineExperimentEditor";
 import { LcTransformationResults, type AppliedLcSynthesis } from "./LcTransformationResults";
 import { ReactiveImpedanceResults } from "./ReactiveImpedanceResults";
 import { SimplifiedLcResults } from "./SimplifiedLcResults";
+import { circuitDiagnosticText } from "./circuit-diagnostic-copy";
 import "./ReactiveTwoPortLab.css";
 import "./LcExperimentLab.css";
 
 const copy = {
   ru: {
-    port: "Два внешних вывода измерения",
+    port: "Два внешних вывода измерения", locate: "Показать на схеме",
     undo: "Отменить", redo: "Повторить", archive: "Архив схемы", save: "Сохранить JSON", openFile: "Открыть JSON",
     inductance: "Индуктивность, мГн", capacitance: "Ёмкость, мкФ",
     nominalError: "Допустимый номинал от 0,001 до 100 000 с шагом 0,001.",
@@ -34,7 +37,7 @@ const copy = {
     short: "Внешние выводы соединены общим проводом.",
   },
   uk: {
-    port: "Два зовнішні виводи вимірювання",
+    port: "Два зовнішні виводи вимірювання", locate: "Показати на схемі",
     undo: "Скасувати", redo: "Повторити", archive: "Архів схеми", save: "Зберегти JSON", openFile: "Відкрити JSON",
     inductance: "Індуктивність, мГн", capacitance: "Ємність, мкФ",
     nominalError: "Допустимий номінал від 0,001 до 100 000 із кроком 0,001.",
@@ -48,7 +51,8 @@ const copy = {
   },
 } as const;
 
-type Snapshot = { document: TopologyLabDocument; result: LcEditorAnalysis };
+type Snapshot = { document: TopologyLabDocument; result: LcEditorAnalysis; diagnostic?: CircuitDiagnostic };
+type Notice = { type: "error" | "success"; text: string; diagnostic?: CircuitDiagnostic; locatable?: boolean };
 type History = { current: Snapshot; past: Snapshot[]; future: Snapshot[] };
 
 function starter(): History {
@@ -62,7 +66,8 @@ export default function LcExperimentLab({ language }: { language: Language }) {
   const [{ current, past, future }, setHistory] = useState(starter);
   const [cursor, setCursor] = useState<number | null>(null);
   const [applied, setApplied] = useState<AppliedLcSynthesis>();
-  const [notice, setNotice] = useState<{ type: "error" | "success"; text: string }>();
+  const [notice, setNotice] = useState<Notice>();
+  const [located, setLocated] = useState<{ notice: Notice; highlight: CircuitDiagnostic }>();
   const file = useRef<HTMLInputElement>(null);
   const importGeneration = useRef(0);
   const { document: experiment, result } = current;
@@ -73,7 +78,7 @@ export default function LcExperimentLab({ language }: { language: Language }) {
     ++importGeneration.current;
     if (next === experiment) return false;
     try {
-      const accepted = { document: next, result: analyzeLcEditorDocument(next) };
+      const accepted = { document: next, ...evaluateLcEditorDocument(next) };
       setHistory(previous => ({
         current: accepted, past: [...previous.past, previous.current].slice(-64), future: [],
       }));
@@ -82,7 +87,9 @@ export default function LcExperimentLab({ language }: { language: Language }) {
       return true;
     } catch (error) {
       const reason = error instanceof Error ? error.message : "";
-      setNotice({ type: "error", text: reason === "invalid-lc-value" ? t.nominalError : t.invalid });
+      const diagnostic = diagnosticOf(error);
+      setNotice({ type: "error", text: reason === "invalid-lc-value" ? t.nominalError : t.invalid,
+        diagnostic, locatable: true });
       return false;
     }
   }
@@ -156,11 +163,16 @@ export default function LcExperimentLab({ language }: { language: Language }) {
           data-lc-nominal defaultValue={nominal}
           onBlur={event => {
             const value = event.currentTarget.valueAsNumber;
-            if (value === nominal) return;
+            if (value === nominal) {
+              setNotice(previous => previous?.locatable && previous.diagnostic?.code === "invalid-lc-value"
+                && previous.diagnostic.elementIds.includes(part.id) ? undefined : previous);
+              return;
+            }
             if (isNominal(value)) updateNominal(part, value);
             else {
               event.currentTarget.value = String(nominal);
-              setNotice({ type: "error", text: t.nominalError });
+              const diagnostic = lcNominalDiagnostic(part, value / (inductive ? 1_000 : 1_000_000));
+              setNotice({ type: "error", text: t.nominalError, diagnostic, locatable: true });
             }
           }}
           onKeyDown={event => {
@@ -185,8 +197,12 @@ export default function LcExperimentLab({ language }: { language: Language }) {
       if (value.size > maxCircuitFileBytes) throw Error("file-limit");
       const parsed = readLcExperiment(await value.text());
       if (generation === importGeneration.current) commit(parsed);
-    } catch {
-      if (generation === importGeneration.current) setNotice({ type: "error", text: t.archiveError });
+    } catch (error) {
+      if (generation === importGeneration.current) {
+        const code = error instanceof SyntaxError ? "lc-invalid-json" : "lc-invalid-archive";
+        const diagnostic = diagnosticOf(error) ?? makeCircuitDiagnostic("reactive-lc", code, "editing", "editing");
+        setNotice({ type: "error", text: t.archiveError, diagnostic });
+      }
     }
   }
 
@@ -194,7 +210,8 @@ export default function LcExperimentLab({ language }: { language: Language }) {
     <div className="lc-experiment" data-lc-experiment data-ready={String(ready)}>
       <LineExperimentEditor language={language} variant="lc" document={experiment} onChange={commit}
         onRestoreStarter={() => commit(newLcExperiment())}
-        renderInspector={inspector} />
+        renderInspector={inspector} diagnostic={located?.notice === notice ? located?.highlight : undefined}
+        diagnosticFocus={!!located && located.notice === notice} />
       <div className="lc-experiment-tools" role="group" aria-label={t.archive}>
         <p>{t.port} · {port?.id}</p>
         <button type="button" data-lc-undo disabled={past.length === 0} onClick={() => history("undo")}>{t.undo}</button>
@@ -207,9 +224,16 @@ export default function LcExperimentLab({ language }: { language: Language }) {
           if (value) void upload(value);
         }} />}
       </div>
-      {notice && <p role={notice.type === "error" ? "alert" : "status"} data-lc-notice={notice.type}>{notice.text}</p>}
+      {notice && <p role={notice.type === "error" ? "alert" : "status"} data-lc-notice={notice.type}
+        data-circuit-diagnostic={notice.diagnostic?.code}>
+        {notice.diagnostic ? circuitDiagnosticText(notice.diagnostic, language, notice.text) : notice.text}
+        {notice.locatable && notice.diagnostic?.elementIds.some(id => experiment.topology.components.some(part => part.id === id)) &&
+          <> <button type="button" onClick={() => setLocated({ notice, highlight: { ...notice.diagnostic! } })}>{t.locate}</button></>}
+      </p>}
       <div className="lc-graph-results" data-lc-experiment-result={result.kind}>
-        {result.kind === "limit" ? <p className="lc-panel" role="status">{t.range}</p> : <>
+        {result.kind === "limit" ? <p className="lc-panel" role="status" data-circuit-diagnostic={current.diagnostic?.code}>
+          {current.diagnostic ? circuitDiagnosticText(current.diagnostic, language, t.range) : t.range}
+        </p> : <>
           {result.kind === "finite" ? <ReactiveImpedanceResults impedance={result.impedance} language={language} cursor={cursor} setCursor={setCursor} />
             : <section className="lc-panel lc-results" aria-live="polite">
                 <p data-lc-formula>{result.kind === "short" ? "Z(s) = 0 Ω" : "Z(s) → ∞"}</p>

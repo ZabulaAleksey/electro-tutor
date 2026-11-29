@@ -4,6 +4,8 @@ import { appendSteadyLine, newSteadyExperiment, updateSteadyCircuit, updateStead
 import { solveSteadyExperiment, type DistributedParameters } from "../steady-line/experiment-solver";
 import type { Language } from "../types";
 import LineExperimentEditor from "./LineExperimentEditor";
+import { diagnosticOf, type CircuitDiagnostic } from "../circuit/diagnostic";
+import { circuitDiagnosticText } from "./circuit-diagnostic-copy";
 import SteadyExperimentResults from "./SteadyExperimentResults";
 import "./SteadyExperimentLab.css";
 
@@ -81,10 +83,11 @@ export default function SteadyExperimentLab({ language }: { language: Language }
   const [{ value, past, future }, setEditing] = useState<Editing>(() => ({ value: newSteadyExperiment(), past: [], future: [] }));
   const [observation, observe] = useState({ id: "TL1", xM: 0 });
   const [editError, setEditError] = useState("");
+  const [located, setLocated] = useState<CircuitDiagnostic>();
   const { circuit, settings } = value;
   const projected = useMemo(() => {
     try { return { solution: solveSteadyExperiment(circuit.topology, settings) }; }
-    catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return { error: error instanceof Error ? error.message : String(error), diagnostic: diagnosticOf(error) }; }
   }, [circuit.topology, settings]);
   const { solution } = projected;
   const section = solution?.sections.find(({ id }) => id === observation.id) ?? solution?.sections[0];
@@ -167,6 +170,7 @@ export default function SteadyExperimentLab({ language }: { language: Language }
       </div>
     </div>
     <LineExperimentEditor language={language} document={circuit} variant="steady"
+      diagnostic={projected.diagnostic} diagnosticFocus={!!located && located === projected.diagnostic}
       referenceEndpoint={settings.referenceEndpoint} renderInspector={inspect}
       onChange={next => update(previous => updateSteadyCircuit(previous, next))}
       onAppendSection={endpoint => {
@@ -177,7 +181,16 @@ export default function SteadyExperimentLab({ language }: { language: Language }
       onRestoreStarter={() => update(() => newSteadyExperiment())}
       onOpenSection={id => observe(previous => previous.id === id ? previous : { id, xM: 0 })} />
     {editError && <p role="alert" className="steady-experiment-error">{editError}</p>}
-    {projected.error && <p role="alert" className="steady-experiment-error" data-steady-solver-error={projected.error}>{diagnostic(projected.error)}</p>}
+    {projected.error && <p role="alert" className="steady-experiment-error" data-steady-solver-error={projected.error}
+      data-circuit-diagnostic={projected.diagnostic?.code} data-circuit-diagnostic-phase={projected.diagnostic?.phase}
+      data-circuit-diagnostic-confidence={projected.diagnostic?.confidence}>
+      {projected.diagnostic ? circuitDiagnosticText(projected.diagnostic, language,
+        t.errors[projected.error as keyof typeof t.errors]) : diagnostic(projected.error)}
+      {projected.diagnostic && projected.diagnostic.elementIds.length > 0 && <button type="button"
+        onClick={() => setLocated(projected.diagnostic)}>{language === "ru" ? "Найти на схеме" : "Знайти на схемі"}</button>}
+    </p>}
+    {solution?.diagnostics.map(item => <p key={item.code + ":" + item.elementIds.join(",")} role="status"
+      data-circuit-diagnostic={item.code} data-circuit-diagnostic-phase={item.phase}>{circuitDiagnosticText(item, language)}</p>)}
     {solution && section && <SteadyExperimentResults language={language} solution={solution} sectionId={section.id}
       xM={selectedX} onPositionChange={xM => observe({ id: section.id, xM })} />}
   </div>;

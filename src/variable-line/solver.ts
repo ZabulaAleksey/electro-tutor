@@ -57,7 +57,7 @@ export function createVariableLineRun(prepared: PreparedVariableLine, reference?
     loss[index] = isVoltage ? coefficients.g : coefficients.r;
     field[index] = reference?.initial(x, isVoltage) ?? 0;
     if (!Number.isFinite(mass[index]) || mass[index] <= 0 || !Number.isFinite(field[index])) {
-      throw new VariableLineError("numerical-failure");
+      throw new VariableLineError("numerical-failure", { phase: "t=0-", timeS: 0 });
     }
     stored += 0.5 * weights[index] * mass[index] * field[index] ** 2;
   }
@@ -91,6 +91,12 @@ export function createVariableLineRun(prepared: PreparedVariableLine, reference?
     const nextTime = (completed + 1) * dt;
     const midTime = (completed + 0.5) * dt;
     const source = sourceVoltage(midTime);
+    const timeS = nextTime * transitSeconds;
+    function numericalFailure(code: "numerical-failure" | "energy-balance", measured?: number, expected?: number): never {
+      throw new VariableLineError(code, {
+        timeS, ...(measured !== undefined && Number.isFinite(measured) ? { measured, expected, unit: "1" } : {}),
+      });
+    }
     let matrixNorm = 0;
     let rhsNorm = 0;
     for (let index = 0; index < nodeCount; index++) {
@@ -107,10 +113,11 @@ export function createVariableLineRun(prepared: PreparedVariableLine, reference?
       }
       const oldMass = mass[index];
       const newMass = nextMass[index];
-      if (!Number.isFinite(newMass) || newMass <= 0 || !Number.isFinite(loss[index]) || loss[index] < 0
-        || Math.abs(newMass - oldMass) > 0.1 * Math.min(oldMass, newMass)) {
-        throw new VariableLineError("numerical-failure");
-      }
+      if (!Number.isFinite(newMass) || newMass <= 0) numericalFailure("numerical-failure", newMass, 0);
+      if (!Number.isFinite(loss[index]) || loss[index] < 0) numericalFailure("numerical-failure", loss[index], 0);
+      const massJump = Math.abs(newMass - oldMass);
+      const smallerMass = Math.min(oldMass, newMass);
+      if (massJump > 0.1 * smallerMass) numericalFailure("numerical-failure", massJump / smallerMass, 0.1);
 
       // Integrated over the cell, the spatial coupling has entries +1 and -1.
       // The passive Robin boundaries add conductance to the end diagonal entries.
@@ -128,7 +135,7 @@ export function createVariableLineRun(prepared: PreparedVariableLine, reference?
       // the correction to the positive pivot nonnegative.
       const factor = index === 0 ? 0 : halfStep / pivot[index - 1];
       pivot[index] = diag[index] + halfStep * factor;
-      if (!Number.isFinite(pivot[index]) || pivot[index] <= 0) throw new VariableLineError("numerical-failure");
+      if (!Number.isFinite(pivot[index]) || pivot[index] <= 0) numericalFailure("numerical-failure", pivot[index], 0);
       nextField[index] = rhs[index] + factor * (nextField[index - 1] ?? 0);
     }
     for (let index = last; index >= 0; index--) {
@@ -155,7 +162,7 @@ export function createVariableLineRun(prepared: PreparedVariableLine, reference?
       forced += dt * force[index] * average;
     }
     const relativeLinear = residual / (matrixNorm * fieldNorm + rhsNorm || 1);
-    if (!Number.isFinite(relativeLinear) || relativeLinear > residualLimit) throw new VariableLineError("numerical-failure");
+    if (!Number.isFinite(relativeLinear) || relativeLinear > residualLimit) numericalFailure("numerical-failure", relativeLinear, residualLimit);
     const leftVoltage = (field[0] + nextField[0]) / 2;
     const rightVoltage = (field[last] + nextField[last]) / 2;
     const supplied = dt * leftVoltage * (source - leftVoltage) * leftG;
@@ -166,7 +173,7 @@ export function createVariableLineRun(prepared: PreparedVariableLine, reference?
     const energyDenominator = Math.max(1, nextStored + stored,
       Math.abs(supplied) + delivered + dissipated + Math.abs(modulated) + Math.abs(forced));
     const relativeEnergy = Math.abs(energyDefect) / energyDenominator;
-    if (!Number.isFinite(relativeEnergy) || relativeEnergy > residualLimit) throw new VariableLineError("energy-balance");
+    if (!Number.isFinite(relativeEnergy) || relativeEnergy > residualLimit) numericalFailure("energy-balance", relativeEnergy, residualLimit);
     energy.maxLinearResidual = Math.max(energy.maxLinearResidual, relativeLinear);
     energy.maxStepResidual = Math.max(energy.maxStepResidual, relativeEnergy);
     stored = nextStored;

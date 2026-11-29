@@ -10,6 +10,9 @@ export const transientCircuitMode: CircuitLaboratoryMode<Network> = {
   createDefaultDocument: () => serializeLineCircuit(STARTER_NETWORK, {
     ["@span-" + STARTER_NETWORK.sections[0].id]: 78,
   }, [], false),
-  availableParts: drawing => !drawing.extension && drawing.topology.components.length ? circuitPartKinds : [],
+  availableParts: drawing => {
+    if (!drawing.topology.components.length) return [];
+    return drawing.extension ? ["r", "l", "c", "voltage", "current", "switch"] : circuitPartKinds;
+  },
   readModel: decodeLineCircuit,
 };

@@ -6,6 +6,26 @@ const route = (language: "ru" | "uk") => `${prefix}/${language}/interactive/tran
 const results = "[data-line-a-results]";
 const editor = "[data-line-experiment-editor]";
 
+const terminal = (editor: Locator, id: string) => editor.locator(`[data-line-connection-point][data-line-terminal="${id}"]`);
+
+async function showPoints(editor: Locator) {
+  const button = editor.locator("[data-line-show-points]");
+  if (await button.getAttribute("aria-pressed") !== "true") await button.click();
+}
+
+async function join(editor: Locator, from: string, to: string) {
+  await showPoints(editor);
+  await terminal(editor, from).click();
+  await terminal(editor, to).click();
+}
+
+async function breakWire(editor: Locator, id: string) {
+  await showPoints(editor);
+  const point = editor.locator(`[data-line-connection-point="wire:${id}"]`);
+  await point.click();
+  await point.press("Delete");
+}
+
 async function rangeValue(element: Locator, value: number) {
   await element.evaluate((node, next) => {
     const input = node as HTMLInputElement;
@@ -45,7 +65,7 @@ test("the first Start displays calculated waveforms and playback restarts", asyn
   await expect.poll(async () => Number(await plot.getAttribute("data-time-s"))).toBeGreaterThan(0);
   await lab.locator("[data-line-a-stop]").press("Enter");
   await plot.locator("[data-line-a-back]").press("Enter");
-  await lab.locator('[data-line-termination="short"]').click();
+  await join(lab.locator(editor), "TL1:b", "TL1:return-out");
   await lab.locator("[data-line-a-play]").click();
   await expect(plot).toHaveAttribute("data-calculation-ready", "true");
   await lab.locator("[data-line-a-pause]").press("Enter");
@@ -67,8 +87,8 @@ test("parallel load edits and undo leave the source and physical line at their a
   }
   for (const kind of ["r", "l", "c"]) {
     await board.locator(`[data-line-palette="${kind}"]`).click();
-    await board.locator('[data-line-parallel-part="C1"]').click();
-    await board.locator('[data-line-parallel-side="right"]').click();
+    await terminal(board, "C1:a").click();
+    await terminal(board, "C1:b").click();
     await expectAnchors();
   }
   const circuit = () => page.evaluate(() => JSON.parse(localStorage.getItem("electrotutor:line-experiment:v1")!).circuit);
@@ -174,20 +194,27 @@ test("Lab A from catalogue: delayed EMF, cascade, selected section, playback, SV
   expect(failures).toEqual([]);
 });
 
-test("an unsupported series edit stays in the diagram and can be undone", async ({ page }) => {
+test("a series edit is calculable, and opening its source path stays editable and can be undone", async ({ page }) => {
   await page.goto(route("ru"));
   const board = page.locator(editor);
   await board.locator('[data-line-palette="r"]').click();
   await expect(board.locator("[data-line-slot-mode]")).toHaveCount(0);
-  await board.locator('[data-line-series-slot="W1"]').press("Enter");
+  const keyInput = terminal(board, "K1:a");
+  await keyInput.press("Enter");
+  await keyInput.press("Enter");
   await expect(board.locator('[data-line-glyph="R1"]')).toBeVisible();
-  await expect(page.locator("[data-line-a-model-error]")).toContainText(/вычислитель/i);
+  await expect(page.locator("[data-line-a-model-error]")).toHaveCount(0);
+  await breakWire(board, "W2");
+  await expect(board.locator('[data-line-wire="W2"]')).toHaveCount(0);
   await board.locator("[data-line-append]").click();
   await expect(board.locator('[data-line-section="TL2"]')).toBeVisible();
   await expect(board.locator('[data-line-glyph="R1"]')).toBeVisible();
   await page.locator("[data-line-a-undo]").click();
   await expect(board.locator('[data-line-section="TL2"]')).toHaveCount(0);
   await page.locator("[data-line-a-undo]").click();
+  await expect(board.locator('[data-line-wire="W2"]')).toHaveCount(1);
+  await page.locator("[data-line-a-undo]").click();
+  await expect(board.locator('[data-line-glyph="R1"]')).toHaveCount(0);
   await expect(page.locator("[data-line-a-model-error]")).toHaveCount(0);
   await board.locator('[data-line-component="K1"]').click();
   const switchTime = board.locator("[data-line-switch-time]");
@@ -217,8 +244,8 @@ test.describe("Ukrainian touch layout", () => {
     }).toBe(true);
     await page.screenshot({ path: testInfo.outputPath("line-a-editor-mobile.png"), fullPage: true });
     await board.locator('[data-line-palette="r"]').tap();
-    await board.locator('[data-line-parallel-part="C1"]').tap();
-    await board.locator('[data-line-parallel-side="right"]').tap();
+    await terminal(board, "C1:a").tap();
+    await terminal(board, "C1:b").tap();
     await expect(board.locator('[data-line-glyph="R1"]')).toBeVisible();
     await expect(page.locator("[data-line-a-model-error]")).toHaveCount(0);
     await board.locator('[data-line-component="R1"]').tap();

@@ -1,4 +1,4 @@
-import { test, expect, type Page, type TestInfo } from "@playwright/test";
+import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { netlist } from "../../src/circuit/topology";
 import { readFile } from "node:fs/promises";
 
@@ -7,7 +7,12 @@ const line = prefix + "/ru/interactive/transmission-line/experiment/";
 const lc = prefix + "/ru/interactive/reactive-two-port-graph/experiment/";
 const key = "electrotutor:line-experiment:v1";
 const board = "[data-line-experiment-editor]:not([inert])";
-const wire = '[data-line-series-slot="W2"]';
+const pin = (editor: Locator, id: string) => editor.locator('[data-line-terminal="' + id + '"]');
+
+async function connect(editor: Locator, first: string, second: string) {
+  await pin(editor, first).click();
+  await pin(editor, second).click();
+}
 
 async function capture(page: Page, info: TestInfo, ref: number) {
   await page.locator(board).screenshot({ path: info.outputPath("ref-" + String(ref).padStart(2, "0") + ".png"), animations: "disabled" });
@@ -33,14 +38,15 @@ test("references 01–08: EMF, contextual editing, rails, keyboard removal, fixe
   await inspector.press("Escape");
   const original = await editor.locator('[data-line-glyph="E1"]').getAttribute("transform");
   await editor.locator('[data-line-palette="r"]').click();
-  await expect(editor.locator("[data-line-cross-endpoint]")).toHaveCount(0);
+  await expect(editor.locator("[data-line-cross-endpoint],[data-line-series-slot],[data-line-direct-slot]")).toHaveCount(0);
   await capture(page, info, 5);
-  const shunt = editor.locator('[data-line-direct-slot^="cross:"]').first();
-  await shunt.hover();
-  await expect(editor.locator(".line-experiment-preview")).toHaveAttribute("points", /.+ .+/);
-  await expect(editor.locator(".line-experiment-boundary").first()).toBeVisible();
+  const upper = pin(editor, "K1:b");
+  const lower = pin(editor, "E1:b");
+  await upper.click();
+  await expect(upper).toHaveAttribute("aria-pressed", "true");
+  await expect(lower).toHaveAttribute("data-line-point-available", "true");
   await capture(page, info, 6);
-  await shunt.click();
+  await lower.click();
   await expect(editor.locator('[data-line-glyph="R1"]')).toHaveAttribute("data-line-rotation", "90");
   await expect(editor.locator('[data-line-glyph="E1"]')).toHaveAttribute("transform", original!);
   await capture(page, info, 8);
@@ -63,24 +69,17 @@ test("references 01–08: EMF, contextual editing, rails, keyboard removal, fixe
   await expect(editor.locator('[data-line-glyph="TL1"]')).toHaveCount(0);
 });
 
-test("pointer drag and click commit identical topology and immediately persist structural edits", async ({ page }) => {
+test("keyboard and pointer select identical terminal insertion and immediately persist structural edits", async ({ page }) => {
   await page.goto(line);
   const editor = page.locator(board);
   const item = editor.locator('[data-line-palette="l"]');
   await item.click();
-  await editor.locator(wire).click();
+  await connect(editor, "TL1:a", "TL1:a");
   const clicked = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!).circuit, key);
   await page.locator("[data-line-a-undo]").click();
-  // Drag starts with the closed palette; insertion targets appear on dragstart.
-  const start = (await item.boundingBox())!;
-  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(start.x + start.width / 2, start.y - 10, { steps: 5 });
-  await expect(editor.locator(wire)).toBeVisible();
-  const drop = (await editor.locator(wire).boundingBox())!;
-  await page.mouse.move(drop.x + drop.width / 2, drop.y + drop.height / 2, { steps: 10 });
-  await page.mouse.move(drop.x + drop.width / 2 + 1, drop.y + drop.height / 2);
-  await page.mouse.up();
+  await item.press("Enter");
+  await pin(editor, "TL1:a").press("Enter");
+  await pin(editor, "TL1:a").press("Enter");
   await page.reload();
   await expect(editor.locator('[data-line-glyph="L1"]')).toBeVisible();
   expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!).circuit, key)).toEqual(clicked);
@@ -93,7 +92,7 @@ test("unknown archive survives opening, editing and reload until the explicit re
   const editor = page.locator(board);
   await expect(page.getByRole("alert").filter({ hasText: "Локальный архив" })).toBeVisible();
   await editor.locator('[data-line-palette="c"]').click();
-  await editor.locator(wire).click();
+  await connect(editor, "TL1:a", "TL1:a");
   await expect(editor.locator('[data-line-glyph="C2"]')).toBeVisible();
   expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe('{"schemaVersion":99}');
   page.once("dialog", dialog => dialog.accept());
@@ -102,7 +101,7 @@ test("unknown archive survives opening, editing and reload until the explicit re
   await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).kind, key)).toBe("electrotutor-line-experiment");
 });
 
-test("reference 09: four series cuts, six parallel spans and distinct ends of the two adjacent pairs", async ({ page }, info) => {
+test("reference 09: four electrical nets and distinct ends of the two adjacent pairs", async ({ page }, info) => {
   await page.goto(lc);
   const editor = page.locator(board);
   await expect(editor).toBeVisible();
@@ -113,20 +112,18 @@ test("reference 09: four series cuts, six parallel spans and distinct ends of th
         right: { kind: "series", left: { kind: "c", value: 100 }, right: { kind: "l", value: 20 } } } })),
   });
   await editor.locator('[data-line-palette="c"]').click();
-  await expect(editor.locator("[data-line-series-slot]")).toHaveCount(4);
-  await expect(editor.locator("[data-line-direct-slot]")).toHaveCount(6);
-  const pair = editor.locator("[data-line-direct-slot]");
-  const right = pair.and(editor.getByRole("button", { name: "Подключить параллельно · C1 + L2", exact: true }));
-  const left = pair.and(editor.getByRole("button", { name: "Подключить параллельно · C1 + L1", exact: true }));
-  await left.focus();
-  const boundary = () => editor.locator(".line-experiment-boundary").evaluateAll(ns => ns.map(n => Number(n.getAttribute("cx"))).sort((a,b) => a-b));
-  const leftPins = await boundary();
-  await right.focus();
-  const rightPins = await boundary();
-  expect(rightPins[0]).toBeGreaterThan(leftPins[0]);
-  expect(rightPins[1]).toBeGreaterThan(leftPins[1]);
+  const wires = editor.locator('[data-line-connection-point^="wire:"]');
+  await expect(wires).toHaveCount(6);
+  expect(new Set(await wires.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-line-net")))).size).toBe(4);
+  const xs = async (a: string, b: string) => [(await pin(editor, a).boundingBox())!.x, (await pin(editor, b).boundingBox())!.x];
+  const [leftFirst, leftLast] = await xs("L1:a", "C1:b");
+  const [rightFirst, rightLast] = await xs("C1:a", "L2:b");
+  expect(rightFirst).toBeGreaterThan(leftFirst);
+  expect(rightLast).toBeGreaterThan(leftLast);
+  await pin(editor, "C1:a").press("Enter");
+  await expect(pin(editor, "L2:b")).toHaveAttribute("data-line-point-available", "true");
   await capture(page, info, 9);
-  await right.press("Enter");
+  await pin(editor, "L2:b").press("Enter");
   const pending = page.waitForEvent("download");
   await page.locator("[data-lc-export]").click();
   const saved = await pending;
@@ -143,9 +140,8 @@ for (const variant of ["transmission-line", "transmission-line-steady"] as const
     await page.goto(prefix + "/ru/interactive/" + variant + "/experiment/");
     const editor = page.locator(board);
     const load = variant === "transmission-line" ? "C1" : "R1";
-    await editor.locator('[data-line-palette="r"]').click();
-    await editor.locator(`[data-line-parallel-part="${load}"]`).click();
-    await editor.locator('[data-line-parallel-side="right"]').click();
+    await editor.locator(variant === "transmission-line" ? '[data-line-palette="r"]' : '[data-line-palette="c"]').click();
+    await connect(editor, load + ":a", load + ":b");
     const stable = await editor.locator('[data-line-glyph="E1"]').getAttribute("transform");
     const tl = await editor.locator('[data-line-glyph="TL1"]').getAttribute("transform");
     await editor.locator("[data-line-append]").click();
@@ -167,13 +163,13 @@ test("an older tab cannot overwrite a draft saved by another tab", async ({ page
   await expect(old.locator(board)).toBeVisible();
   const editor = page.locator(board);
   await editor.locator('[data-line-palette="r"]').click();
-  await editor.locator(wire).click();
+  await connect(editor, "TL1:a", "TL1:a");
   const raw = await page.evaluate(key => localStorage.getItem(key), key);
   expect(raw).toContain('"R1"');
   await old.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
   expect(await old.evaluate(key => localStorage.getItem(key), key)).toBe(raw);
   await old.locator(board).locator('[data-line-palette="l"]').click();
-  await old.locator(board).locator(wire).click();
+  await connect(old.locator(board), "TL1:a", "TL1:a");
   await expect(old.getByRole("alert").filter({ hasText: "другой вкладке" })).toBeVisible();
   expect(await old.evaluate(key => localStorage.getItem(key), key)).toBe(raw);
   await old.close();
@@ -201,10 +197,10 @@ test("selects four, five, six and seven-element parallel spans in the dense LC e
   await expect(editor.locator('[data-line-glyph="L4"]')).toBeVisible();
   for (const length of [4, 5, 6, 7]) {
     await editor.locator('[data-line-palette="c"]').click();
-    await editor.locator('[data-line-parallel-part="L1"]').click();
-    await editor.locator(`[data-line-parallel-part="${ids[length - 1]}"]`).click();
-    await expect(editor.locator("[data-line-highlighted]")).toHaveCount(length);
-    await editor.locator('[data-line-parallel-side="right"]').click();
+    const lastPin = ids[length - 1] + ":b";
+    await pin(editor, "L1:a").click();
+    await expect(pin(editor, lastPin)).toHaveAttribute("data-line-point-available", "true");
+    await pin(editor, lastPin).click();
     const pending = page.waitForEvent("download");
     await page.locator("[data-lc-export]").click();
     const path = info.outputPath(`span-${length}.json`);

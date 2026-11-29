@@ -1,18 +1,54 @@
 import { expect, test } from "@playwright/test";
+import { useOpenLineDraft } from "./helpers/open-line-draft";
 
-test("selects matched load, short and open endings without drawing a wire", async ({ page }) => {
+test("mounts short, open and matched line endings by two points or wire removal", async ({ page }) => {
+  await useOpenLineDraft(page);
   await page.goto("/ru/interactive/transmission-line/");
   const lab = page.locator("[data-network-lab]");
-  await expect(lab).toHaveAttribute("data-calculation-ready", "true");
-  await page.getByRole("button", { name: "Ещё инструменты и справка", exact: true }).click();
-  const ending = page.getByRole("combobox", { name: "Окончание линии", exact: true });
-  for (const [kind, declared] of [["short", "wire"], ["open", "open"], ["load", "r"]] as const) {
-    const previous = await lab.getAttribute("data-model-revision");
-    await ending.selectOption(kind);
-    await expect(lab).not.toHaveAttribute("data-model-revision", previous!);
+  const board = lab.locator("[data-network-canvas]");
+  const pin = (id:string) => board.locator(`[data-circuit-point-terminal="${id}"]`);
+  const currentRevision = () => lab.getAttribute("data-model-revision");
+  const ready = () => expect(lab).toHaveAttribute("data-calculation-ready","true");
+  const sample = async (u:number,i:number) => {
     await expect(lab).toHaveAttribute("data-calculation-ready", "true");
-    await expect.poll(() => page.evaluate(() =>
-      JSON.parse(localStorage.getItem("electrotutor-line-draft-v5") ?? "{}").model?.load?.kind,
-    )).toBe(declared);
-  }
+    await page.getByRole("slider",{name:"Точка наблюдения x"}).press("End");
+    const timing=lab.locator(".network-timing");
+    if(await timing.getAttribute("open")===null)await timing.locator("summary").click();
+    await page.getByRole("spinbutton",{name:"Физическое время t, ms"}).fill("6");
+    await expect.poll(async()=>Number(await lab.getAttribute("data-probe-u"))).toBeCloseTo(u,10);
+    await expect.poll(async()=>Number(await lab.getAttribute("data-probe-i"))).toBeCloseTo(i,10);
+    await timing.locator("summary").click();
+  };
+  await ready();
+  const wireIds=()=>board.locator("[data-circuit-wire]").evaluateAll(items=>items.map(wire=>wire.getAttribute("data-circuit-wire")!));
+  const oldWires=await wireIds();
+  let revision=await currentRevision();
+  await lab.locator("[data-circuit-edit-points]").click();
+  await pin("load:a").click();
+  await pin("load:b").click();
+  await expect(lab).not.toHaveAttribute("data-model-revision",revision!);
+  const [short] = (await wireIds()).filter(id=>!oldWires.includes(id));
+  expect(short).toBeTruthy();
+  await sample(0,4);
+  await lab.locator("[data-circuit-edit-points]").click();
+  const conductor=board.locator(`[data-circuit-wire="${short}"]`);
+  await conductor.press("Enter");
+  revision=await currentRevision();
+  await lab.getByRole("button",{name:"Удалить "+short,exact:true}).click();
+  await expect(lab).not.toHaveAttribute("data-model-revision",revision!);
+  await expect(conductor).toHaveCount(0);
+  await sample(200,0);
+  revision=await currentRevision();
+  await lab.locator('[data-circuit-tool="r"]').click();
+  await pin("TL1:b").click();
+  await pin("load:b").click();
+  await expect(lab).not.toHaveAttribute("data-model-revision",revision!);
+  const resistor=board.locator('[data-component-id="R1"]');
+  await resistor.press("Enter");
+  const nominal=lab.getByRole("spinbutton",{name:"Номинал",exact:true});
+  await nominal.fill("50");
+  await nominal.press("Tab");
+  await sample(100,2);
+  await lab.getByRole("button",{name:"Ещё инструменты и справка",exact:true}).click();
+  await expect(lab.getByRole("combobox",{name:"Окончание линии",exact:true})).toHaveCount(0);
 });

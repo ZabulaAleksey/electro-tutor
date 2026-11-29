@@ -22,7 +22,9 @@ test("selects a real coordinate, updates both phasor diagrams, and recalculates 
   await select("E1");
   await enter(parameter("voltageV"), 100);
   await editor.locator('[data-line-palette="r"]').click();
-  await editor.locator('[data-line-series-slot="W1"]').click();
+  const lineInput = editor.locator('[data-line-connection-point][data-line-terminal="TL1:a"]');
+  await lineInput.click();
+  await lineInput.click();
   await select("R2");
   await enter(parameter("ohm"), 50);
   await select("R1");

@@ -107,6 +107,14 @@ function equivalent({ a, b, shared }: Pair): { nodes: number[]; initial: number;
   return { nodes, initial, equation };
 }
 
+/** Evaluate the same constitutive/state rules after a caller verifies electrical incidence. */
+export function reduceRlcPair(a: CircuitComponent, b: CircuitComponent, aNodes: readonly [number, number],
+  bNodes: readonly [number, number], shared?: number) {
+  const first = passive({ component: a, nodes: [...aNodes] });
+  const second = passive({ component: b, nodes: [...bNodes] });
+  return first && second && first.kind === second.kind ? equivalent({ a: first, b: second, shared }) : null;
+}
+
 /** Derive a smaller calculation topology while leaving the user's topology intact. */
 export function reduceRlc(topology: CircuitTopology, options?: ReductionOptions): RlcReduction {
   const originalNets = netlist(topology);

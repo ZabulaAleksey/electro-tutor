@@ -59,12 +59,12 @@ test("connects named terminals and a junction without changing the net during ro
   await at(450, 120);
   await page.getByRole("button", { name: "Узел", exact: true }).click();
   await at(270, 120);
-  await page.getByRole("button", { name: "Провод", exact: true }).click();
-  const pin = (id: string) => board(page).locator('[data-circuit-terminal="' + id + '"]');
-  await pin("R1:b").click();
-  await pin("J1").click();
-  await pin("J1").click();
-  await pin("C1:a").click();
+  await editor(page).locator("[data-circuit-edit-points]").click();
+  const pin = (id: string) => board(page).locator(`[data-circuit-point="${id}"]`);
+  await pin("terminal:R1:b").click();
+  await pin("junction:J1").click();
+  await pin("junction:J1").click();
+  await pin("terminal:C1:a").click();
   await expect(board(page).locator("polyline")).toHaveCount(2);
   const viewport = editor(page).locator("[data-circuit-nets]");
   const before = await viewport.getAttribute("data-circuit-nets");
@@ -105,12 +105,9 @@ test("inserts a diode into an RLC wire and changes a resistor value", async ({ p
   const viewport = editor(page).locator("[data-circuit-nets]");
   const original = await viewport.getAttribute("data-circuit-nets");
   await page.getByRole("button", { name: "Диод", exact: true }).click();
-  const coordinates = await board(page).evaluate(svg => {
-    const frame = (svg as unknown as SVGSVGElement).getScreenCTM()!;
-    const point = new DOMPoint(270, 90).matrixTransform(frame);
-    return { x: point.x, y: point.y };
-  });
-  await page.mouse.click(coordinates.x, coordinates.y);
+  const inputTerminal = board(page).locator('[data-circuit-point-terminal="L1:a"]');
+  await inputTerminal.click();
+  await inputTerminal.click();
   await expect(board(page).locator('[data-component-id="D1"]')).toBeVisible();
   const edited = await viewport.getAttribute("data-circuit-nets");
   expect(JSON.parse(edited!)).toContainEqual(["D1:b", "L1:a"]);
@@ -297,7 +294,7 @@ test("browser layout keeps the netlist and completes on a narrow viewport", asyn
   await expect(board(page).locator("[data-circuit-wire]")).toHaveCount(4);
 });
 
-test("does not replace a running model when the embedded graph is unsupported", async ({ page }) => {
+test("does not replace a running model when the embedded circuit has no line", async ({ page }) => {
   await page.goto("/ru/interactive/transmission-line/");
   const lab = page.locator("[data-network-lab]");
   await expect(lab).toHaveAttribute("data-calculation-ready", "true");
@@ -305,7 +302,7 @@ test("does not replace a running model when the embedded graph is unsupported", 
   await page.getByText("Универсальный редактор схем", { exact: true }).click();
   await editor(page).getByRole("button", { name: "Пример RLC" }).click();
   await editor(page).getByRole("button", { name: "Рассчитать эту схему" }).click();
-  await expect(lab.getByRole("alert")).toContainText("Электрическая схема не поддерживается");
+  await expect(lab.getByRole("alert")).toHaveText("Схема ещё не готова к расчёту.");
   await expect(lab).toHaveAttribute("data-model-revision", revision!);
   await expect(lab).toHaveAttribute("data-calculation-ready", "true");
 });
@@ -412,4 +409,155 @@ test("optimizes larger transient wiring through the Worker without moving compon
   await expect(netlist).toHaveAttribute("data-circuit-nets", before!);
   expect(await positions()).toEqual(beforePositions);
   await expect(lab).toHaveAttribute("data-model-revision", revision!);
+});
+
+test("REG01 points splice a selected RLC terminal atomically in the standalone editor", async ({ page }) => {
+  await page.goto(route);
+  await expect(editor(page)).toHaveAttribute("data-ready", "true");
+  await editor(page).getByRole("button", { name: "Пример RLC" }).click();
+  const nets = editor(page).locator("[data-circuit-nets]");
+  const before = (await nets.getAttribute("data-circuit-nets"))!;
+  expect(JSON.parse(before)).toContainEqual(["L1:a", "R1:b"]);
+  await editor(page).locator('[data-circuit-tool="c"]').click();
+  const point = board(page).locator('[data-circuit-point-terminal="L1:a"]');
+  await expect(point).toBeVisible();
+  await point.click();
+  await expect(nets).toHaveAttribute("data-circuit-nets", before);
+  await expect(point).toHaveAttribute("aria-pressed", "true");
+  await point.press("Enter");
+  const after = JSON.parse((await nets.getAttribute("data-circuit-nets"))!);
+  expect(after).toContainEqual(["C2:a", "R1:b"]);
+  expect(after).toContainEqual(["C2:b", "L1:a"]);
+  for (const original of JSON.parse(before) as string[][]) {
+    if (!original.includes("L1:a")) expect(after).toContainEqual(original);
+  }
+  await editor(page).getByRole("button", { name: "Отменить", exact: true }).click();
+  await expect(nets).toHaveAttribute("data-circuit-nets", before);
+});
+
+test("REG01 points connect a parallel reactive load and calculate it in the embedded Worker", async ({ page }) => {
+  await page.goto("/ru/interactive/transmission-line/");
+  const lab = page.locator("[data-network-lab]");
+  await expect(lab).toHaveAttribute("data-calculation-ready", "true");
+  const revision = await lab.getAttribute("data-model-revision");
+  await page.getByText("Универсальный редактор схем", { exact: true }).click();
+  await editor(page).getByRole("button", { name: "Пример длинной линии" }).click();
+  await editor(page).locator('[data-circuit-tool="c"]').click();
+  const a = board(page).locator('[data-circuit-point-terminal="R1:a"]');
+  const b = board(page).locator('[data-circuit-point-terminal="R1:b"]');
+  await expect(a).toBeVisible();
+  await a.click();
+  await b.click();
+  const graph = JSON.parse((await editor(page).locator("[data-circuit-nets]").getAttribute("data-circuit-nets"))!) as string[][];
+  expect(graph.some(net => net.includes("R1:a") && net.includes("C1:a"))).toBe(true);
+  expect(graph.some(net => net.includes("R1:b") && net.includes("C1:b"))).toBe(true);
+  await editor(page).getByRole("button", { name: "Рассчитать эту схему", exact: true }).click();
+  await expect(lab).not.toHaveAttribute("data-model-revision", revision!);
+  await expect(lab).toHaveAttribute("data-calculation-ready", "true");
+  await expect(lab).toHaveAttribute("data-method", "characteristics-trapezoid");
+  await expect(editor(page).locator('[data-circuit-reading="C1"]')).toBeVisible();
+});
+
+test("REG01 mounts a graph-only series edit in the archived line and retains its V5 graph", async ({ page }, info) => {
+  await page.goto("/ru/interactive/transmission-line/");
+  const lab = page.locator("[data-network-lab]");
+  await expect(lab).toHaveAttribute("data-calculation-ready", "true");
+  const canvas = lab.locator("[data-network-canvas]");
+  const nets = lab.locator('[data-circuit-editor]:has([data-network-canvas]) [data-circuit-nets]');
+  const before = (await nets.getAttribute("data-circuit-nets"))!;
+  const inputNet = (JSON.parse(before) as string[][]).find(net => net.includes("TL1:a"));
+  expect(inputNet?.length).toBeGreaterThan(1);
+  const componentIds = await canvas.locator("[data-component-id]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-component-id")));
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("electrotutor-line-draft-v5") ?? "{}") as {
+    pointMounted?: boolean; circuit?: string;
+  });
+  const revision = await lab.getAttribute("data-model-revision");
+  await lab.locator('[data-circuit-tool="r"]:visible').click();
+  const input = canvas.locator('[data-circuit-point-terminal="TL1:a"]');
+  await input.click();
+  await expect(nets).toHaveAttribute("data-circuit-nets", before);
+  await input.click();
+  await expect.poll(async () => (await stored()).pointMounted).toBe(true);
+  await expect(lab).not.toHaveAttribute("data-model-revision", revision!);
+  await expect(lab).toHaveAttribute("data-calculation-ready", "true");
+  const after = (await nets.getAttribute("data-circuit-nets"))!;
+  const series = await canvas.locator('[data-component-id]').evaluateAll((nodes, existing) => nodes
+    .map(node => node.getAttribute("data-component-id")).find(id => !existing.includes(id)), componentIds);
+  expect(series).toBeTruthy();
+  const joined = JSON.parse(after) as string[][];
+  expect(joined).toContainEqual([`${series}:b`, "TL1:a"].sort());
+  expect(joined).toContainEqual([...inputNet!.filter(id => id !== "TL1:a"), `${series}:a`].sort());
+
+  await lab.getByRole("button", { name: "Отменить изменение", exact: true }).click();
+  await expect(nets).toHaveAttribute("data-circuit-nets", before);
+  await expect.poll(async () => (await stored()).pointMounted).toBeFalsy();
+  await lab.getByRole("button", { name: "Повторить изменение", exact: true }).click();
+  await expect(nets).toHaveAttribute("data-circuit-nets", after);
+  await expect.poll(async () => (await stored()).pointMounted).toBe(true);
+  const circuit = (await stored()).circuit;
+  expect(circuit).toBeTruthy();
+  await page.reload();
+  await expect(lab).toHaveAttribute("data-calculation-ready", "true");
+  await expect(nets).toHaveAttribute("data-circuit-nets", after);
+  expect(await stored()).toMatchObject({ pointMounted: true, circuit });
+
+  await lab.getByRole("button", { name: "Ещё инструменты и справка", exact: true }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"),
+    lab.getByRole("button", { name: "Сохранить схему", exact: true }).click()]);
+  const downloadedPath = info.outputPath("mounted-graph-v5.json");
+  await download.saveAs(downloadedPath);
+  const { readFile } = await import("node:fs/promises");
+  expect(JSON.parse(await readFile(downloadedPath, "utf8"))).toMatchObject({
+    schema: "electrotutor-line-v5", pointMounted: true, circuit,
+  });
+
+  await test.step("keeps real sketch insertion and markup editable after mounting", async () => {
+    await lab.getByRole("button", { name: "Ещё инструменты и справка", exact: true }).click();
+    const draw = lab.getByRole("button", { name: "Рисовать схему", exact: true });
+    const kind = lab.getByLabel("Распознанный элемент", { exact: true });
+    const insert = lab.getByRole("button", { name: "Вставить", exact: true });
+    const originalMarks = lab.locator("[data-line-ink-archive] polyline");
+    const transform = async (points: number[][]) => {
+      await canvas.scrollIntoViewIfNeeded();
+      await canvas.evaluate(svg => window.scrollBy({ top: svg.getBoundingClientRect().top - 130, behavior: "instant" }));
+      return canvas.locator(".network-schematic-drawing").evaluate((group, boardPoints) => {
+        const matrix = (group as SVGGElement).getScreenCTM()!;
+        return boardPoints.map(([x, y]) => {
+          const point = new DOMPoint(x, y).matrixTransform(matrix);
+          return { x: point.x, y: point.y };
+        });
+      }, points);
+    };
+    async function stroke(points: number[][]) {
+      const [start, ...rest] = await transform(points);
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      for (const point of rest) await page.mouse.move(point.x, point.y, { steps: 5 });
+      await page.mouse.up();
+    }
+
+    const mountedRevision = await lab.getAttribute("data-model-revision");
+    await draw.click();
+    await stroke([[409, 249], [419, 239], [429, 259], [439, 239], [449, 259], [459, 239], [469, 259], [479, 249]]);
+    await kind.selectOption("r");
+    await insert.click();
+    const sketched = canvas.locator('[data-detached="r"]');
+    await expect(sketched).toBeVisible();
+    await expect(lab).toHaveAttribute("data-model-revision", mountedRevision!);
+    await lab.locator("[data-line-ink-archive-toggle]").check();
+    await expect(originalMarks).toHaveCount(1);
+
+    await draw.click();
+    await stroke([[482, 300], [508, 304], [534, 304], [562, 300]]);
+    await kind.selectOption("markup");
+    await insert.click();
+    await expect(originalMarks).toHaveCount(2);
+    await lab.getByRole("button", { name: "Удалить штрих 2", exact: true }).click();
+    await expect(originalMarks).toHaveCount(1);
+    await expect(sketched).toBeVisible();
+    await lab.getByRole("button", { name: "Отменить изменение", exact: true }).click();
+    await expect(originalMarks).toHaveCount(2);
+    await expect(sketched).toBeVisible();
+    await expect(lab).toHaveAttribute("data-model-revision", mountedRevision!);
+  });
 });

@@ -83,9 +83,13 @@ test("catalogue C: matched and Heaviside pulses use the live Worker and four sha
   expect(await numberAttr(page, "[data-variable-source-ohms]", "data-ohms")).toBe(50);
 
   await page.locator(`${board} [data-line-palette="r"]`).press("Enter");
-  await expect(page.locator(`${board} [data-line-series-slot="W1"]`)).toBeFocused();
+  const terminal = (id: string) => page.locator(`${board} [data-line-connection-point][data-line-terminal="${id}"]`);
+  await expect(terminal("E1:a")).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.locator(`${board} [data-line-series-slot="W2"]`)).toBeFocused();
+  await expect(terminal("R1:a")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(terminal("R1:b")).toBeFocused();
+  await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   expect(await numberAttr(page, "[data-variable-source-ohms]", "data-ohms")).toBe(75);
   expect(await numberAttr(page, "[data-variable-load-ohms]", "data-ohms")).toBe(50);
@@ -109,10 +113,11 @@ test.describe("Ukrainian touch experiment", () => {
     const editor = page.locator(board);
     await expect(editor.locator("select, [data-line-slot-mode]")).toHaveCount(0);
     await editor.locator('[data-line-palette="r"]').tap();
-    const slots = editor.locator("[data-line-series-slot]");
-    await expect(slots).toHaveCount(3);
-    await expect(editor.locator('[data-line-series-slot="W4"]')).toHaveCount(0);
-    const targets = await slots.evaluateAll(elements => elements.map(element => {
+    const terminals = editor.locator("[data-line-connection-point][data-line-terminal]");
+    await expect(terminals).toHaveCount(6);
+    expect((await terminals.evaluateAll(elements => elements.map(element => element.getAttribute("data-line-terminal")))).sort())
+      .toEqual(["E1:a", "R1:a", "R1:b", "R2:a", "TL1:a", "TL1:b"]);
+    const targets = await terminals.evaluateAll(elements => elements.map(element => {
       const { x, y, width, height } = element.getBoundingClientRect();
       return { x, y, width, height };
     }));
@@ -121,7 +126,9 @@ test.describe("Ukrainian touch experiment", () => {
       Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > .1 &&
       Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > .1))).toBe(false);
     await capture(page, testInfo, "line-c-insertion-mobile");
-    await editor.locator('[data-line-series-slot="W3"]').tap();
+    const loadInput = editor.locator('[data-line-connection-point][data-line-terminal="R2:a"]');
+    await loadInput.tap();
+    await loadInput.tap();
     await expect(editor.locator('[data-line-glyph="R3"]')).toBeVisible();
     expect(await numberAttr(page, "[data-variable-source-ohms]", "data-ohms")).toBe(50);
     expect(await numberAttr(page, "[data-variable-load-ohms]", "data-ohms")).toBe(75);

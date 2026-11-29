@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { makeCircuitDiagnostic, type CircuitDiagnostic } from "../circuit/diagnostic";
 import type { CircuitComponent } from "../circuit/topology";
 import type { TopologyLabDocument } from "../circuit/topology-session";
 import { formatEngineeringValue } from "../engineering/format";
 import type { Language } from "../types";
 import {
   newVariableLineCircuit, removeVariableLineResistor, setVariableLineLength, setVariableLineResistance,
-  setVariableLineSource, variableLineBoundaries, variableLineSeriesWires, variableLineSourceVolts,
+  setVariableLineSource, variableLineBoundaries, variableLineDiagnosticBindings, variableLineSeriesWires, variableLineSourceVolts,
 } from "../variable-line/circuit";
 import { VariableLineError, type CoefficientProfile, type VariableLineErrorCode, type VariableLineInput,
   type VariableLineProfile, type VariableLineReply, type VariableLineRequest, type VariableLineResult } from "../variable-line/contracts";
 import { defaultCoaxProfile, defaultIndependentProfile, defaultVariableLineInput } from "../variable-line/profiles";
 import LineExperimentEditor from "./LineExperimentEditor";
 import VariableLineResults from "./VariableLineResults";
+import { circuitDiagnosticText } from "./circuit-diagnostic-copy";
 import "./VariableLineLab.css";
 
 const copy = {
@@ -25,7 +27,7 @@ const copy = {
     coaxHelp: "Профиль задаёт ln(b/a) относительно среднего значения. При его изменении L′ меняется прямо, а C′ и G′ обратно.",
     presets: { lossless: "Без потерь", heaviside: "Потери без искажения (Хевисайд)", dispersive: "Независимые потери с искажением",
       independent: "Переменные R′, L′, G′, C′", coax: "Переменная геометрия коаксиала" },
-    run: "Рассчитать", cancel: "Отменить расчёт", fieldError: "Значение не принято. Сохранено прежнее значение.",
+    run: "Рассчитать", locate: "Показать на схеме", cancel: "Отменить расчёт", fieldError: "Значение не принято. Сохранено прежнее значение.",
     states: { idle: "", running: "Расчёт эпюр", cancelling: "Отмена расчёта…", cancelled: "Расчёт отменён.",
       complete: "Расчёт завершён.", stale: "Параметры изменены. Выполните новый расчёт.", error: "" },
     previous: "Последний успешный расчёт", errors: {
@@ -50,7 +52,7 @@ const copy = {
     coaxHelp: "Профіль задає ln(b/a) відносно середнього значення. Коли воно змінюється, L′ змінюється прямо, а C′ і G′ обернено.",
     presets: { lossless: "Без втрат", heaviside: "Втрати без спотворення (Гевісайд)", dispersive: "Незалежні втрати зі спотворенням",
       independent: "Змінні R′, L′, G′, C′", coax: "Змінна геометрія коаксіалу" },
-    run: "Розрахувати", cancel: "Скасувати розрахунок", fieldError: "Значення не прийнято. Збережено попереднє значення.",
+    run: "Розрахувати", locate: "Показати на схемі", cancel: "Скасувати розрахунок", fieldError: "Значення не прийнято. Збережено попереднє значення.",
     states: { idle: "", running: "Розрахунок епюр", cancelling: "Скасування розрахунку…", cancelled: "Розрахунок скасовано.",
       complete: "Розрахунок завершено.", stale: "Параметри змінено. Виконайте новий розрахунок.", error: "" },
     previous: "Останній успішний розрахунок", errors: {
@@ -73,7 +75,7 @@ const kindOptions = ["lossless", "heaviside", "dispersive", "independent", "coax
 const fixedParts = new Set(["E1", "R1", "TL1", "R2"]);
 
 type Phase = keyof typeof copy.ru.states;
-type State = { phase: Phase; progress?: number; error?: VariableLineErrorCode };
+type State = { phase: Phase; progress?: number; error?: VariableLineErrorCode; diagnostic?: CircuitDiagnostic };
 type Active = { id: number; revision: number; input: VariableLineInput; cancelled: boolean };
 type Completed = { id: number; revision: number; input: VariableLineInput; result: VariableLineResult };
 type Settings = Pick<VariableLineInput, "velocityMetresPerSecond" | "characteristicOhms" | "pulseWidthTransitTimes" | "durationTransitTimes" | "cells">;
@@ -94,32 +96,39 @@ function NumberField({ name, value, label, min, max, integral, onValue }: {
   </label>;
 }
 
-function CircuitField({ name, value, label, min, max, invalid, onCommit }: {
-  name: string; label: string; value: number; min: number; max: number; invalid: string; onCommit: (value: number) => boolean;
+function CircuitField({ name, value, label, min, max, invalid, language, part, unit, scale = 1, onCommit }: {
+  name: string; label: string; value: number; min: number; max: number; invalid: string; language: Language;
+  part: CircuitComponent; unit: NonNullable<CircuitDiagnostic["unit"]>; scale?: number; onCommit: (value: number) => boolean;
 }) {
   const [draft, setDraft] = useState<string>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<CircuitDiagnostic>();
   return <label className="variable-line-number">
     <span>{label}</span>
     <input data-variable-field={name} type="number" inputMode="decimal" min={min} max={max} step="any"
-      value={draft ?? String(value)} aria-invalid={failed || undefined}
-      onChange={event => { setDraft(event.currentTarget.value); setFailed(false); }}
+      value={draft ?? String(value)} aria-invalid={!!failed || undefined}
+      onChange={event => { setDraft(event.currentTarget.value); setFailed(undefined); }}
       onKeyDown={event => {
         if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
-        if (event.key === "Escape") { setDraft(undefined); setFailed(false); }
+        if (event.key === "Escape") { setDraft(undefined); setFailed(undefined); }
       }}
       onBlur={event => {
         if (draft === undefined) return;
         const candidate = event.currentTarget.valueAsNumber;
         if (!Number.isFinite(candidate) || candidate < min || candidate > max || !onCommit(candidate)) {
           setDraft(undefined);
-          setFailed(true);
+          const limit = candidate < min ? min : candidate > max ? max : undefined;
+          setFailed(makeCircuitDiagnostic("variable-line", "variable-invalid-circuit-parameter", "parameter", "editing", {
+            elementIds: [part.id], terminalIds: [...part.terminals], unit,
+            measured: Number.isFinite(candidate) ? candidate * scale : undefined,
+            expected: limit === undefined ? undefined : limit * scale,
+          }));
         } else {
           setDraft(undefined);
-          setFailed(false);
+          setFailed(undefined);
         }
       }} />
-    {failed && <small role="alert">{invalid}</small>}
+    {failed && <small role="alert" data-circuit-diagnostic={failed.code}
+      data-circuit-diagnostic-element-id={part.id}>{circuitDiagnosticText(failed, language, invalid)}</small>}
   </label>;
 }
 
@@ -132,6 +141,7 @@ export default function VariableLineLab({ language }: { language: Language }) {
   const [independent, setIndependent] = useState(defaultIndependentProfile);
   const [coax, setCoax] = useState(defaultCoaxProfile);
   const [status, setStatus] = useState<State>({ phase: "idle" });
+  const [located, setLocated] = useState<{ source: CircuitDiagnostic; highlight: CircuitDiagnostic }>();
   const [completed, setCompleted] = useState<Completed>();
   const instance = useRef<Worker | undefined>(undefined);
   const active = useRef<Active | undefined>(undefined);
@@ -180,7 +190,7 @@ export default function VariableLineLab({ language }: { language: Language }) {
       }
       active.current = undefined;
       if (pending.cancelled || data.type === "cancelled") setStatus({ phase: "cancelled" });
-      else if (data.type === "error") setStatus({ phase: "error", error: data.code });
+      else if (data.type === "error") setStatus({ phase: "error", error: data.code, diagnostic: data.diagnostic });
       else {
         hasResult.current = true;
         setCompleted({ id: pending.id, revision: pending.revision, input: pending.input, result: data.result });
@@ -194,7 +204,8 @@ export default function VariableLineLab({ language }: { language: Language }) {
       active.current = undefined;
       instance.current = undefined;
       worker.terminate();
-      if (pending) setStatus(pending.cancelled ? { phase: "cancelled" } : { phase: "error", error: "worker-unavailable" });
+      if (pending) setStatus(pending.cancelled ? { phase: "cancelled" } : { phase: "error", error: "worker-unavailable",
+        diagnostic: makeCircuitDiagnostic("variable-line", "worker-unavailable", "defect", "integration") });
     }
     worker.onerror = onFailure;
     worker.onmessageerror = onFailure;
@@ -235,10 +246,12 @@ export default function VariableLineLab({ language }: { language: Language }) {
       const id = ++serial.current;
       active.current = { id, input, revision: revision.current, cancelled: false };
       setStatus({ phase: "running", progress: 0 });
-      post(worker, { type: "run", requestId: id, input });
+      post(worker, { type: "run", requestId: id, input, diagnosticBindings: variableLineDiagnosticBindings(circuit) });
     } catch (error) {
       active.current = undefined;
-      setStatus({ phase: "error", error: error instanceof VariableLineError ? error.code : "worker-unavailable" });
+      setStatus({ phase: "error", error: error instanceof VariableLineError ? error.code : "worker-unavailable",
+        diagnostic: error instanceof VariableLineError ? error.diagnostic
+          : makeCircuitDiagnostic("variable-line", "worker-unavailable", "defect", "editing") });
     }
   }
 
@@ -259,13 +272,13 @@ export default function VariableLineLab({ language }: { language: Language }) {
     }
     return <fieldset key={id} className="variable-line-inspector">
       <legend>{id}</legend>
-      {part.kind === "r" && <CircuitField name="resistance" label={t.resistance} value={Number(part.parameters.ohm)}
+      {part.kind === "r" && <CircuitField name="resistance" language={language} part={part} unit="Ω" label={t.resistance} value={Number(part.parameters.ohm)}
         min={0.000001} max={40_000} invalid={t.fieldError}
         onCommit={next => commit(() => setVariableLineResistance(circuit, id, next))} />}
-      {part.kind === "voltage" && <CircuitField name="source-volts" label={t.source} value={variableLineSourceVolts(circuit)}
+      {part.kind === "voltage" && <CircuitField name="source-volts" language={language} part={part} unit="V" label={t.source} value={variableLineSourceVolts(circuit)}
         min={-1_000} max={1_000} invalid={t.fieldError} onCommit={next => commit(() => setVariableLineSource(circuit, next))} />}
       {part.kind === "line" && <>
-        <CircuitField name="length-km" label={t.length} value={length / 1_000} min={0.001} max={10_000}
+        <CircuitField name="length-km" language={language} part={part} unit="m" scale={1000} label={t.length} value={length / 1_000} min={0.001} max={10_000}
           invalid={t.fieldError} onCommit={next => commit(() => setVariableLineLength(circuit, next * 1_000))} />
         <NumberField name="velocity" label={t.velocity} value={settings.velocityMetresPerSecond / 1e6} min={1} max={299.792458}
           onValue={next => changeSetting("velocityMetresPerSecond", next * 1e6)} />
@@ -279,7 +292,9 @@ export default function VariableLineLab({ language }: { language: Language }) {
   return <section className="variable-line-lab" data-variable-line-lab data-ready={String(ready)}>
     <LineExperimentEditor language={language} document={circuit} onChange={changeCircuit} variant="variable"
       seriesWireIds={seriesWireIds} canRemove={id => !fixedParts.has(id)} renderInspector={inspect}
-      onRemove={id => changeCircuit(removeVariableLineResistor(circuit, id))} />
+      onRemove={id => changeCircuit(removeVariableLineResistor(circuit, id))}
+      diagnostic={located?.source === status.diagnostic ? located?.highlight : undefined}
+      diagnosticFocus={!!located && located.source === status.diagnostic} />
     <dl className="variable-line-summary">
       <div data-variable-source-ohms data-ohms={boundaries.sourceOhms}><dt>{t.sourceOhms}</dt><dd>{formatEngineeringValue(boundaries.sourceOhms, "Ω", language)}</dd></div>
       <div data-variable-load-ohms data-ohms={boundaries.loadOhms}><dt>{t.loadOhms}</dt><dd>{formatEngineeringValue(boundaries.loadOhms, "Ω", language)}</dd></div>
@@ -335,7 +350,15 @@ export default function VariableLineLab({ language }: { language: Language }) {
         {busy && <progress data-variable-progress aria-label={t.states.running} max={1} value={status.progress ?? 0} />}
         {t.states[status.phase]}
       </div>
-      {status.error && <p data-variable-error={status.error} className="variable-line-error" role="alert">{t.errors[status.error]}</p>}
+      {status.error && <p data-variable-error={status.error} data-circuit-diagnostic={status.diagnostic?.code}
+        className="variable-line-error" role="alert">
+        {status.diagnostic ? circuitDiagnosticText(status.diagnostic, language,
+          status.diagnostic.code === "variable-worker-defect" ? undefined : t.errors[status.error]) : t.errors[status.error]}
+        {status.diagnostic?.elementIds.length ? <> <button type="button" onClick={() => {
+          const diagnostic = status.diagnostic!;
+          setLocated({ source: diagnostic, highlight: { ...diagnostic } });
+        }}>{t.locate}</button></> : null}
+      </p>}
     </form>
     {completed && <VariableLineResults key={completed.id} language={language} requestId={completed.id} input={completed.input}
       result={completed.result} previousLabel={currentResult && status.phase === "complete" ? undefined : t.previous}

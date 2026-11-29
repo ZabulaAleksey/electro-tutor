@@ -1,7 +1,11 @@
 import { diodeCurrent, diodeVoltage, type DiodeParameters } from "./line-diode";
 
 /** Characteristic-wave network. SI throughout; presentation has no solver state. */
-export type Section = { id:string; lengthM:number; impedanceOhm:number; velocityMS:number; resistanceOhmM?:number };
+export type LineInitialProfile = {
+ voltageLeftV:number; voltageRightV:number; currentLeftA:number; currentRightA:number;
+};
+export type Section = { id:string; lengthM:number; impedanceOhm:number; velocityMS:number; resistanceOhmM?:number;
+ initialProfile?:LineInitialProfile };
 export type Load = { id:string; kind:"r"|"l"|"c"|"wire"|"open"|"series"|"parallel"|"switch"|"diode"; diode?:DiodeParameters; value?:number; initial?:number; closed?:boolean; children?:Load[] };
 export type ModelEvent = { id:string; atS:number; target:string; kind:"resistance"|"switch"; value:number; previous?:number };
 export type BranchComponent =
@@ -18,7 +22,16 @@ export type Contact = {
 export type Network = { sections:Section[]; source:{voltageV:number;currentA?:number;resistanceOhm:number;node:number;onS:number;offS?:number};load:Load;durationS:number;events:ModelEvent[];shunts:{node:number;resistanceOhm:number}[]; series?: Array<Contact & { to: number }>; branches?: Contact[] };
 export type WaveHistory = {times:number[]|Float64Array;values:number[]|Float64Array};
 export type DeviceTrace = { voltage: WaveHistory; current: WaveHistory };
-export type WaveRun = {inputVoltage?: WaveHistory;deviceTraces?: Record<string, DeviceTrace>; config:Network;ports:WaveHistory[];events:number[];method:"exact-fronts"|"characteristics-trapezoid";stepS:number;deviceEnergy:WaveHistory;maxResidual:number;rangeU:readonly[number,number];rangeI:readonly[number,number]};
+export type DistributedField = {cells:number; lossRates:{voltage:number;current:number};
+ times:Float64Array; voltages:Float64Array; currents:Float64Array};
+export type WaveRun = {inputVoltage?: WaveHistory;deviceTraces?: Record<string, DeviceTrace>; config:Network;ports:WaveHistory[];events:number[];method:"exact-fronts"|"characteristics-trapezoid"|"distributed-characteristics";stepS:number;deviceEnergy:WaveHistory;maxResidual:number;rangeU:readonly[number,number];rangeI:readonly[number,number];distributedFields?:Array<DistributedField|null>};
+export type SectionWaveRun = Omit<WaveRun, "config"> & { config: Pick<Network, "sections" | "durationS"> };
+export function selectedSectionRun(run:SectionWaveRun,sectionId:string):SectionWaveRun|undefined {
+ const index=run.config.sections.findIndex(({id})=>id===sectionId);
+ if(index<0)return undefined;
+ return {...run,config:{...run.config,sections:[run.config.sections[index]]},
+  ports:run.ports.slice(index*2,index*2+2),distributedFields:run.distributedFields?.slice(index,index+1)};
+}
 export type WaveValue={u:number;i:number;forward:number;backward:number;forwardI:number;backwardI:number;section:number};
 export function distributedParameters(section:Section){
  const {impedanceOhm:z,velocityMS:v}=section,r=section.resistanceOhmM??0;
@@ -110,8 +123,8 @@ function validateNetworkShape(c:Network):string[]{
 }
 function shorted(l:Load):boolean{if(l.kind==="wire"||l.kind==="r"&&l.value===0)return true;if(l.kind==="switch")return !!(l.closed??true)&&shorted(l.children![0]);if(l.kind==="series")return !!l.children?.length&&l.children.every(shorted);if(l.kind==="parallel")return !!l.children?.some(shorted);return false;}
 export function findLoad(l:Load,id:string):Load|undefined{return l.id===id?l:l.children?.map(x=>findLoad(x,id)).find(Boolean);}
-export function totalLength(c:Network){return c.sections.reduce((n,s)=>n+s.lengthM,0);}
-export function boundaries(c:Network){let x=0;return [0,...c.sections.map(s=>x+=s.lengthM)];}
+export function totalLength(c:Pick<Network,"sections">){return c.sections.reduce((n,s)=>n+s.lengthM,0);}
+export function boundaries(c:Pick<Network,"sections">){let x=0;return [0,...c.sections.map(s=>x+=s.lengthM)];}
 export function historyValue(h:WaveHistory,t:number,linear=false,leftLimit=false):number{
  const tolerance=64*Number.EPSILON*Math.max(Math.abs(t),Math.abs(h.times.at(-1)??0),Number.MIN_VALUE);if(!h.times.length)return 0;
  let lo=0,hi=h.times.length;while(lo<hi){const m=(lo+hi)>>>1;if(leftLimit?h.times[m]<t-tolerance:h.times[m]<=t+tolerance)lo=m+1;else hi=m;}if(!lo)return 0;const k=lo-1;
@@ -467,13 +480,116 @@ function incidentAt(c:Network,ports:WaveHistory[],p:number,time:number,linear:bo
  const s=c.sections[p>>1];
  return historyValue(ports[p^1],time-s.lengthM/s.velocityMS,linear)*attenuation(s,s.lengthM);
 }
-function atSection(run:WaveRun,j:number,local:number,t:number,leftLimit=false):WaveValue{const s=run.config.sections[j],linear=run.method!=="exact-fronts",forward=historyValue(run.ports[2*j],t-local/s.velocityMS,linear,leftLimit)*attenuation(s,local),backward=historyValue(run.ports[2*j+1],t-(s.lengthM-local)/s.velocityMS,linear,leftLimit)*attenuation(s,s.lengthM-local);return{u:forward+backward,i:(forward-backward)/s.impedanceOhm,forward,backward,forwardI:forward/s.impedanceOhm,backwardI:-backward/s.impedanceOhm,section:j};}
-export function at(run:WaveRun,x:number,t:number):WaveValue{const c=run.config;let left=0,j=0;for(;j<c.sections.length-1&&x>left+c.sections[j].lengthM+1e-9;j++)left+=c.sections[j].lengthM;return atSection(run,j,Math.max(0,Math.min(c.sections[j].lengthM,x-left)),t);}
+const interpolate=(a:number,b:number,f:number)=>a+(b-a)*f;
+function fieldWave(u:number,i:number,z:number,index:number):WaveValue{
+ const forward=(u+i*z)/2,backward=(u-i*z)/2;
+ return {u,i,forward,backward,forwardI:forward/z,backwardI:-backward/z,section:index};
+}
+function fieldNodeFrame(field:DistributedField,sample:number,node:number){
+ const offset=sample*(field.cells+1)+node;
+ return {u:field.voltages[offset],i:field.currents[offset]};
+}
+const fieldTimeTolerance=(t:number)=>64*Number.EPSILON*Math.max(Math.abs(t),Number.MIN_VALUE);
+function lowerFieldTime(times:Float64Array,t:number,leftLimit=true,tolerance=fieldTimeTolerance(t)){
+ let lo=0,hi=times.length;
+ while(lo<hi){const middle=(lo+hi)>>>1;if(leftLimit?times[middle]<t-tolerance:times[middle]<=t+tolerance)lo=middle+1;else hi=middle;}
+ return lo;
+}
+function fieldNodeAt(field:DistributedField,node:number,t:number,leftLimit:boolean,tolerance=fieldTimeTolerance(t)){
+ const {times}=field;
+ const lo=lowerFieldTime(times,t,leftLimit,tolerance);
+ const first=Math.max(0,lo-1),last=Math.min(lo,times.length-1);
+ if(leftLimit&&Math.abs(times[last]-t)<=tolerance)return fieldNodeFrame(field,last,node);
+ if(!leftLimit&&Math.abs(times[first]-t)<=tolerance||first===last||times[first]===times[last])return fieldNodeFrame(field,first,node);
+ const a=fieldNodeFrame(field,first,node),b=fieldNodeFrame(field,last,node);
+ const f=(t-times[first])/(times[last]-times[first]);
+ return {u:interpolate(a.u,b.u,f),i:interpolate(a.i,b.i,f)};
+}
+function fieldMeshPoint(field:DistributedField,section:Section,x:number){
+ const cell=Math.max(0,Math.min(field.cells,x/section.lengthM*field.cells));
+ const node=Math.round(cell);
+ return {cell,node,onNode:Math.abs(node-cell)<=32*Number.EPSILON*field.cells};
+}
+function atField(field:DistributedField,section:Section,x:number,t:number,index:number,leftLimit:boolean,spatialSide=0):WaveValue{
+ const {impedanceOhm:z,velocityMS:v,lengthM}=section;
+ const {cell,node,onNode}=fieldMeshPoint(field,section,x);
+ const dx=lengthM/field.cells;
+ // Retard each characteristic separately, then apply local symmetric loss.
+ function characteristic(sender:number,direction:1|-1,before:boolean){
+  const delay=Math.abs(x-sender*dx)/v,tolerance=fieldTimeTolerance(Math.max(t,delay));
+  const fromInitial=t<delay-tolerance||before&&t<=delay+tolerance;
+  const elapsed=fromInitial?Math.max(0,Math.min(t,delay)):delay;
+  const position=(x-direction*v*elapsed)/lengthM;
+  const profile=section.initialProfile;
+  const {u,i}=fromInitial?(profile?{
+   u:interpolate(profile.voltageLeftV,profile.voltageRightV,position),
+   i:interpolate(profile.currentLeftA,profile.currentRightA,position),
+  }:{u:0,i:0}):fieldNodeAt(field,sender,t-delay,before,tolerance);
+  const qu=Math.exp(-field.lossRates.voltage*elapsed/2),qi=Math.exp(-field.lossRates.current*elapsed/2);
+  const value=(qu*u+direction*z*qi*i)/2;
+  return {u:qu*value,i:direction*qi*value/z};
+ }
+ if(onNode){
+  const value=fieldNodeAt(field,node,t,leftLimit);
+  if(!spatialSide)return fieldWave(value.u,value.i,z,index);
+  const direction=spatialSide<0?1:-1,sender=node-direction;
+  if(sender<0||sender>field.cells)return fieldWave(value.u,value.i,z,index);
+  if(t===0&&(node===0||node===field.cells)){
+   const p=section.initialProfile;
+   return fieldWave((node===0?p?.voltageLeftV:p?.voltageRightV)??0,
+    (node===0?p?.currentLeftA:p?.currentRightA)??0,z,index);
+  }
+  const left=fieldNodeAt(field,node,t,true);
+  if(!isFieldJump(left.u,value.u)&&!isFieldJump(left.i,value.i))return fieldWave(value.u,value.i,z,index);
+  // At a nodal front the left spatial limit includes the incoming
+  // right-going jump, while the right spatial limit includes the left-going one.
+  const previous=characteristic(sender,direction,true),next=characteristic(sender,direction,false);
+  return fieldWave(left.u+(next.u-previous.u),left.i+(next.i-previous.i),z,index);
+ }
+ const f=characteristic(Math.floor(cell),1,spatialSide===0?leftLimit:spatialSide>0);
+ const b=characteristic(Math.ceil(cell),-1,spatialSide===0?leftLimit:spatialSide<0);
+ return fieldWave(f.u+b.u,f.i+b.i,z,index);
+}
+function initialWave(section:Section, x:number, forward:boolean) {
+ const profile=section.initialProfile!;
+ const fraction=Math.max(0,Math.min(1,x/section.lengthM));
+ const voltage=interpolate(profile.voltageLeftV,profile.voltageRightV,fraction);
+ const current=interpolate(profile.currentLeftA,profile.currentRightA,fraction);
+ return (voltage+(forward?1:-1)*section.impedanceOhm*current)/2;
+}
+function atSection(run:SectionWaveRun,j:number,local:number,t:number,leftLimit=false):WaveValue{
+ const s=run.config.sections[j],field=run.distributedFields?.[j];
+ if(field?.times.length)return atField(field,s,local,t,j,leftLimit);
+ const linear=run.method!=="exact-fronts";
+ const travelled=s.velocityMS*Math.max(0,t);
+ const frontTolerance=64*Number.EPSILON*Math.max(s.lengthM,travelled);
+ const boundary=(from:number,distance:number,direction:boolean)=>{
+  if(s.initialProfile&&(travelled<distance||leftLimit&&Math.abs(travelled-distance)<=frontTolerance))
+   return initialWave(s,from+(direction?-1:1)*travelled,direction)*attenuation(s,travelled);
+  return historyValue(run.ports[2*j+(direction?0:1)],t-distance/s.velocityMS,linear,leftLimit)*attenuation(s,distance);
+ };
+ const forward=boundary(local,local,true),backward=boundary(local,s.lengthM-local,false);
+ return {u:forward+backward,i:(forward-backward)/s.impedanceOhm,forward,backward,forwardI:forward/s.impedanceOhm,backwardI:-backward/s.impedanceOhm,section:j};
+}
+export function at(run:SectionWaveRun,x:number,t:number):WaveValue{const c=run.config;let left=0,j=0;for(;j<c.sections.length-1&&x>left+c.sections[j].lengthM+1e-9;j++)left+=c.sections[j].lengthM;return atSection(run,j,Math.max(0,Math.min(c.sections[j].lengthM,x-left)),t);}
 export type Quantity="u"|"i"|"forward"|"backward"|"forwardI"|"backwardI";
-export function spatial(run:WaveRun,t:number,quantity:Quantity="u"):readonly[number,number][]{
- const points:[number,number][]=[];let base=0;for(let j=0;j<run.config.sections.length;j++){const s=run.config.sections[j],positions=[0,s.lengthM];if(run.method==="exact-fronts"){for(const time of run.ports[2*j].times){const x=(t-time)*s.velocityMS;if(x>0&&x<s.lengthM)positions.push(x);}for(const time of run.ports[2*j+1].times){const x=s.lengthM-(t-time)*s.velocityMS;if(x>0&&x<s.lengthM)positions.push(x);}}
-  else for(let k=1;k<120;k++)positions.push(s.lengthM*k/120);
-  const xs=[...new Set(positions)].sort((a,b)=>a-b);points.push([base,atSection(run,j,0,t)[quantity]]);if(run.method==="exact-fronts")for(let k=0;k<xs.length-1;k++){const from=xs[k],to=xs[k+1],mid=(from+to)/2;
+export function spatial(run:SectionWaveRun,t:number,quantity:Quantity="u"):readonly[number,number][]{
+ const points:[number,number][]=[];let base=0;for(let j=0;j<run.config.sections.length;j++){const s=run.config.sections[j],positions=[0,s.lengthM];
+  const field=run.distributedFields?.[j],exact=run.method==="exact-fronts"&&!s.initialProfile&&!field;
+  if(run.method==="exact-fronts"){for(const time of run.ports[2*j].times){const x=(t-time)*s.velocityMS;if(x>0&&x<s.lengthM)positions.push(x);}for(const time of run.ports[2*j+1].times){const x=s.lengthM-(t-time)*s.velocityMS;if(x>0&&x<s.lengthM)positions.push(x);}}
+  if(!exact){const intervals=field?.cells??120;for(let k=1;k<intervals;k++)positions.push(s.lengthM*k/intervals);}
+  if(field){
+   const dx=s.lengthM/field.cells,width=dx/s.velocityMS;
+   // The first frame is the right-hand limit at launch. Its left-hand
+   // characteristic comes from the specified initial field.
+   for(let k=lowerFieldTime(field.times,t-width);k<field.times.length&&field.times[k]<t;k++){
+    if(k>0&&field.times[k]!==field.times[k-1])continue;
+    const travelled=(t-field.times[k])*s.velocityMS;
+    if(travelled<=0||travelled>=dx)continue;
+    for(let node=0;node<field.cells;node++)positions.push(node*dx+travelled,(node+1)*dx-travelled);
+   }
+  }
+  const xs=[...new Set(positions)].sort((a,b)=>a-b);points.push([base,atSection(run,j,0,t)[quantity]]);if(exact)for(let k=0;k<xs.length-1;k++){const from=xs[k],to=xs[k+1],mid=(from+to)/2;
    const value=atSection(run,j,mid,t);
    const alpha=(s.resistanceOhmM??0)/s.impedanceOhm;
    if(!alpha)points.push([base+from,value[quantity]],[base+to,value[quantity]]);
@@ -482,11 +598,48 @@ export function spatial(run:WaveRun,t:number,quantity:Quantity="u"):readonly[num
     const quantities={u:f+b,i:(f-b)/s.impedanceOhm,forward:f,backward:b,forwardI:f/s.impedanceOhm,backwardI:-b/s.impedanceOhm};
     points.push([base+x,quantities[quantity]]);
    }}
-  else for(const x of xs)points.push([base+x,atSection(run,j,x,t)[quantity]]);points.push([base+s.lengthM,atSection(run,j,s.lengthM,t)[quantity]]);base+=s.lengthM;
+  else for(const x of xs){
+   if(field){
+    const left=atField(field,s,x,t,j,false,-1)[quantity],right=atField(field,s,x,t,j,false,1)[quantity];
+    if(isFieldJump(left,right))points.push([base+x,left]);
+    points.push([base+x,right]);
+   }else points.push([base+x,atSection(run,j,x,t)[quantity]]);
+  }
+  points.push([base+s.lengthM,atSection(run,j,s.lengthM,t)[quantity]]);base+=s.lengthM;
  }return points;
 }
-export function* fullTimeTrace(run:WaveRun,x:number,quantity:Quantity="u",start=0,end=run.config.durationS):Generator<readonly[number,number]>{
+const isFieldJump=(a:number,b:number)=>Math.abs(a-b)>128*Number.EPSILON*Math.max(Math.abs(a),Math.abs(b));
+export function* fullTimeTrace(run:SectionWaveRun,x:number,quantity:Quantity="u",start=0,end=run.config.durationS):Generator<readonly[number,number]>{
  let base=0,j=0;while(j<run.config.sections.length-1&&x>base+run.config.sections[j].lengthM+1e-9){base+=run.config.sections[j++].lengthM;}const s=run.config.sections[j],local=Math.max(0,Math.min(s.lengthM,x-base));
+ const field=run.distributedFields?.[j];
+ if(field?.times.length){
+  yield [start,atField(field,s,local,start,j,false)[quantity]];
+  const {cell,node,onNode}=fieldMeshPoint(field,s,local);
+  if(onNode){
+   for(let k=lowerFieldTime(field.times,start,false);k<field.times.length&&field.times[k]<end;k++){
+    const {u,i}=fieldNodeFrame(field,k,node);
+    yield [field.times[k],fieldWave(u,i,s.impedanceOhm,j)[quantity]];
+   }
+   const left=atField(field,s,local,end,j,true)[quantity],right=atField(field,s,local,end,j,false)[quantity];
+   if(end>start&&isFieldJump(left,right))yield [end,left];
+  }else{
+   const dx=s.lengthM/field.cells,delays=[local-Math.floor(cell)*dx,Math.ceil(cell)*dx-local].map(x=>x/s.velocityMS);
+   const cursor=delays.map(delay=>lowerFieldTime(field.times,start-delay,false));
+   for(;;){
+    const next=cursor.map((k,i)=>(field.times[k]??Infinity)+delays[i]);
+    const t=Math.min(...next);
+    const final=Math.abs(t-end)<=fieldTimeTolerance(end);
+    if(!final&&t>end)break;
+    for(const [i,delay] of delays.entries())while(Math.abs((field.times[cursor[i]]??Infinity)+delay-t)<=fieldTimeTolerance(t))cursor[i]++;
+    const left=atField(field,s,local,t,j,true)[quantity],right=atField(field,s,local,t,j,false)[quantity];
+    if(isFieldJump(left,right))yield [final?end:t,left];
+    yield [final?end:t,right];
+    if(final)return;
+   }
+  }
+  if(end>start)yield [end,atField(field,s,local,end,j,false)[quantity]];
+  return;
+ }
  const forward=run.ports[2*j].times,backward=run.ports[2*j+1].times;
  const a=local/s.velocityMS,b=(s.lengthM-local)/s.velocityMS;
  function lowerBound(times:WaveHistory["times"],value:number){
@@ -494,14 +647,17 @@ export function* fullTimeTrace(run:WaveRun,x:number,quantity:Quantity="u",start=
   while(lo<hi){const mid=(lo+hi)>>>1;if(times[mid]<value)lo=mid+1;else hi=mid;}
   return lo;
  }
- let i=lowerBound(forward,start-a),k=lowerBound(backward,start-b);
+ let i=lowerBound(forward,start-a),k=lowerBound(backward,start-b),profileIndex=1;
+ const profileEnd=s.initialProfile?Math.min(end,s.lengthM/s.velocityMS):start;
  yield [start,atSection(run,j,local,start)[quantity]];
- while(i<forward.length||k<backward.length){
+ while(i<forward.length||k<backward.length||profileIndex<120&&profileEnd>start){
   const f=i<forward.length?forward[i]+a:Infinity,r=k<backward.length?backward[k]+b:Infinity;
-  const t=Math.min(f,r);
+  const profileTime=profileIndex<120&&profileEnd>start?interpolate(start,profileEnd,profileIndex/120):Infinity;
+  const t=Math.min(f,r,profileTime);
   if(t>end)break;
   if(f===t)i++;
   if(r===t)k++;
+  if(profileTime===t)profileIndex++;
   if(t<=start)continue;
   if(run.method==="exact-fronts")yield [t,atSection(run,j,local,t,true)[quantity]];
   yield [t,atSection(run,j,local,t)[quantity]];
@@ -529,11 +685,11 @@ export function summarizeTrace(points:Iterable<readonly[number,number]>,start:nu
  flush();
  return result;
 }
-export function timeTrace(run:WaveRun,x:number,quantity:Quantity="u",start=0,end=run.config.durationS){
+export function timeTrace(run:SectionWaveRun,x:number,quantity:Quantity="u",start=0,end=run.config.durationS){
  return summarizeTrace(fullTimeTrace(run,x,quantity,start,end),start,end);
 }
 export function lineEnergy(run:WaveRun,t:number):number{const xs=[...new Set(spatial(run,t).map(p=>p[0]))].sort((a,b)=>a-b);let energy=0;for(let j=1;j<xs.length;j++){const v=at(run,(xs[j]+xs[j-1])/2,t),s=run.config.sections[v.section];const width=xs[j]-xs[j-1],argument=(s.resistanceOhmM??0)*width/s.impedanceOhm;
- const factor=run.method==="exact-fronts"&&argument?Math.sinh(argument)/argument:1;
+ const factor=run.method==="exact-fronts"&&!s.initialProfile&&argument?Math.sinh(argument)/argument:1;
  energy+=(v.forward*v.forward+v.backward*v.backward)/(s.impedanceOhm*s.velocityMS)*width*factor;}return energy;}
 export function nodePort(run:WaveRun,node:number,t:number){
  const c=run.config,linear=run.stepS>0,ps=portsAt(c,node);

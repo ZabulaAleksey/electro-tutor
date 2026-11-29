@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { DEFAULT_NETWORK } from "../../src/transient/network";
 import { useOpenLineDraft } from "./helpers/open-line-draft";
 
 test.beforeEach(async ({ page }) => useOpenLineDraft(page));
@@ -7,6 +8,18 @@ const path = "/ru/interactive/transmission-line/";
 const canvas = (page: Page) => page.locator("[data-network-canvas]");
 const ready = (page: Page) => expect(page.locator("[data-network-lab]")).toHaveAttribute("data-calculation-ready", "true");
 const sections = (page: Page) => page.locator("[data-line-section]");
+const pin = (page: Page, id: string) => canvas(page).locator(`[data-circuit-point-terminal="${id}"]`);
+const tool = (page: Page, kind: string) => page.locator(`[data-network-lab] [data-circuit-tool="${kind}"]:visible`);
+const part = (page: Page, id: string) => canvas(page).locator(`[data-component-id="${id}"]`);
+const network = (page: Page) => page.locator("[data-network-lab]");
+const circuitNets = (page: Page) => network(page).locator('[data-circuit-editor]:has([data-network-canvas]) [data-circuit-nets]');
+const nets = async (page: Page): Promise<string[][]> => JSON.parse((await circuitNets(page).getAttribute("data-circuit-nets"))!);
+const archiveInput = (page: Page) => page.locator('input[accept=".json,application/json"]');
+async function importNetwork(page: Page, model: typeof DEFAULT_NETWORK) {
+  await archiveInput(page).setInputFiles({ name: "circuit.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ schema: "electrotutor-line-v3", model, layout: {} })) });
+  await ready(page);
+}
 const position = (page: Page, x: number, y: number) => canvas(page).locator(".network-schematic-drawing").evaluate((element, point) => {
   const matrix = (element as SVGGElement).getScreenCTM()!;
   const { x, y } = new DOMPoint(point.x, point.y).matrixTransform(matrix);
@@ -101,26 +114,21 @@ test("keyboard places a line and the inspector removes it", async ({ page }) => 
 test.describe("touch workspace", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
-  test("drag, tap, edit, move and remove with touch input", async ({ page, context }) => {
+  test("tap, edit, move, remove and zoom with touch input", async ({ page, context }) => {
     await page.goto(path);
     await ready(page);
     const session = await context.newCDPSession(page);
     const dispatch = (type: "touchStart" | "touchMove" | "touchEnd", points: Array<{ x: number; y: number; id?: number }>) =>
       session.send("Input.dispatchTouchEvent", { type, touchPoints: points });
-    const toolbar = page.getByRole("group", { name: "Управление конструктором" });
-    await toolbar.getByRole("button", { name: "Элементы" }).tap();
-    await page.locator('[data-network-tool="r"]').scrollIntoViewIfNeeded();
-    const start = await middle(page.locator('[data-network-tool="r"]'));
-    const target = await position(page, 145, 155);
-    await dispatch("touchStart", [start]);
-    await dispatch("touchMove", [{ x: start.x, y: start.y - 26 }]);
-    await dispatch("touchMove", [target]);
-    await expect(canvas(page).locator('[data-placement="branch-span"][data-snapped=true]')).toHaveAttribute("data-allowed", "true");
-    const ghost = await page.locator(".network-drag-ghost").boundingBox();
-    expect(ghost!.y + ghost!.height / 2).toBeLessThan(target.y - 20);
-    await dispatch("touchEnd", []);
+    await page.getByRole("button", { name: "Ещё инструменты и справка" }).tap();
+    const firstSection = DEFAULT_NETWORK.sections[0];
+    await importNetwork(page, {
+      ...DEFAULT_NETWORK,
+      sections: [{ ...firstSection, lengthM: 500_000 }, { ...firstSection, id: "TL2", lengthM: 500_000 }],
+      branches: [{ id: "R1", from: 1, to: "reference", resistanceOhm: 50 }],
+    });
+    await page.getByRole("button", { name: "Ещё инструменты и справка" }).tap();
     await expect(sections(page)).toHaveCount(2);
-    await ready(page);
 
     await canvas(page).getByRole("button", { name: "R1 · Резистор" }).tap();
     const resistance = page.locator("[data-line-inspector]").getByRole("spinbutton", { name: "Сопротивление R, Ω" });
@@ -133,10 +141,12 @@ test.describe("touch workspace", () => {
     await page.locator("[data-line-inspector]").getByRole("button", { name: "Удалить" }).tap();
     await expect(canvas(page).getByRole("button", { name: "R1 · Резистор" })).toHaveCount(0);
 
-    await toolbar.getByRole("button", { name: "Элементы" }).tap();
-    await page.locator('[data-network-tool="r"]').tap();
-    await canvas(page).getByRole("button", { name: "Конец линии" }).tap();
+    await tool(page,"r").tap();
+    await pin(page,"load:a").tap();
+    await expect(pin(page,"load:a")).toHaveAttribute("aria-pressed","true");
+    await pin(page,"load:b").tap();
     await ready(page);
+    expect((await nets(page)).find(net=>net.includes("load:a"))).toContain("R1:a");
     const original = await canvas(page).getAttribute("data-zoom");
     await canvas(page).scrollIntoViewIfNeeded();
     const origin = await position(page, 300, 175);
@@ -249,46 +259,50 @@ test("visual series key changes both the symbol and worker result at the schedul
 });
 
 
-test("selects both bridge ends, switches the branch and restores its v3 JSON",async({page},testInfo)=>{
+test("connects a bridge and a key by their terminals and restores legacy v3 JSON",async({page},testInfo)=>{
  await page.goto(path);
  await ready(page);
- const scheme=canvas(page);
- await page.getByRole("button",{name:"Элементы",exact:true}).click();
- await page.locator('[data-network-tool="r"]').click();
- await scheme.getByRole("button",{name:"Начать перемычку от узла 0"}).press("Enter");
- await scheme.getByRole("button",{name:"Узел соединения · 1"}).press("Enter");
+ await tool(page,"r").click();
+ await pin(page,"TL1:a").press("Enter");
+ await pin(page,"TL1:b").press("Enter");
  await ready(page);
- const link=scheme.getByRole("button",{name:"R1 · Резистор"});
- await link.press("Enter");
- await page.getByRole("spinbutton",{name:"Сопротивление R, Ω"}).fill("80");
- await page.locator(".network-tray-close").click();
- await page.getByRole("button",{name:"Элементы",exact:true}).click();
- await page.locator('[data-network-tool="switch"]').click();
- await scheme.getByRole("button",{name:/Ключ в существующую ветвь/}).press("Enter");
+ const linked=await nets(page);
+ expect(linked.find(net=>net.includes("TL1:a"))).toContain("R1:a");
+ expect(linked.find(net=>net.includes("TL1:b"))).toContain("R1:b");
+ await part(page,"R1").press("Enter");
+ await network(page).getByRole("spinbutton",{name:"Номинал",exact:true}).fill("80");
+ await network(page).getByRole("spinbutton",{name:"Номинал",exact:true}).press("Enter");
+ await tool(page,"switch").click();
+ await pin(page,"R1:a").press("Enter");
+ await pin(page,"R1:a").press("Enter");
  await ready(page);
- const key=scheme.getByRole("button",{name:"R1 · Ключ"});
- await expect(key).toHaveAttribute("data-closed","true");
+ const mountedKey=part(page,"S1");
+ await expect(mountedKey).toHaveAttribute("data-closed","true");
+ expect(await nets(page)).toContainEqual(["R1:a","S1:b"]);
  await page.reload();
  await ready(page);
- await expect(key).toHaveAttribute("data-closed","true");
- await key.press("Enter");
- await expect(page.getByRole("spinbutton",{name:"Сопротивление R, Ω"})).toHaveValue("80");
+ await expect(mountedKey).toHaveAttribute("data-closed","true");
+ await part(page,"R1").press("Enter");
+ await expect(network(page).getByRole("spinbutton",{name:"Номинал",exact:true})).toHaveValue("80");
+
  await page.getByRole("button",{name:"Ещё инструменты и справка"}).click();
+ await importNetwork(page,{...DEFAULT_NETWORK,branches:[{id:"R1",from:0,to:1,resistanceOhm:80,switch:{closed:true}}]});
+ const legacyKey=canvas(page).getByRole("button",{name:"R1 · ключ"});
+ await expect(legacyKey).toHaveAttribute("data-closed","true");
  const downloaded=page.waitForEvent("download");
  await page.getByRole("button",{name:"Сохранить схему"}).click();
- const file=await downloaded;
  const exportedPath=testInfo.outputPath("transmission-line.json");
- await file.saveAs(exportedPath);
+ await (await downloaded).saveAs(exportedPath);
  const json=JSON.parse(await (await import("node:fs/promises")).readFile(exportedPath,"utf8"));
  expect(json.schema).toBe("electrotutor-line-v3");
  expect(json.model.branches).toEqual([{id:"R1",from:0,to:1,resistanceOhm:80,switch:{closed:true}}]);
- await page.locator('input[accept=".json,application/json"]').setInputFiles({name:"legacy.json",mimeType:"application/json",
+ await archiveInput(page).setInputFiles({name:"legacy.json",mimeType:"application/json",
   buffer:Buffer.from(JSON.stringify({schema:"electrotutor-line-v2",model:{...json.model,branches:undefined},layout:{}}))});
  await ready(page);
- await expect(key).toHaveCount(0);
- await page.locator('input[accept=".json,application/json"]').setInputFiles(exportedPath);
+ await expect(legacyKey).toHaveCount(0);
+ await archiveInput(page).setInputFiles(exportedPath);
  await ready(page);
- await expect(key).toHaveAttribute("data-closed","true");
+ await expect(legacyKey).toHaveAttribute("data-closed","true");
 });
 
 
@@ -320,23 +334,30 @@ test("wheel scrolls normally, Ctrl anchors zoom and an installed line stays fixe
  await expect(lab).toHaveAttribute("data-model-revision",rev!);
 });
 
-test("cursor placement, ordinary wire and nonlinear diode use the real solver",async({page})=>{
+test("point-selected wire and nonlinear diode use the real solver",async({page})=>{
  await page.goto(path);await ready(page);
- const field=canvas(page);
- const part=async(tool:string)=>{
-  await page.getByRole("button",{name:"Элементы",exact:true}).click();
-  await page.locator(`[data-network-tool="${tool}"]`).click();
- };
- await part("wire");
- const end=await position(page,277,65);
- await page.mouse.move(end.x,end.y);
- await expect(page.locator(".network-drag-ghost")).toBeVisible();
- await page.mouse.click(end.x,end.y);
+ const field=canvas(page),lab=network(page);
+ const wireIds = (selector: string) => field.locator(selector).evaluateAll(nodes => nodes.map(node => node.getAttribute("data-circuit-wire")));
+ const previousLeads = await wireIds("[data-load-lead]");
+ expect(previousLeads).toHaveLength(2);
+ const previousWires = await wireIds("[data-circuit-wire]");
+ await lab.locator("[data-circuit-edit-points]:visible").click();
+ await pin(page,"load:a").click();
+ await expect(pin(page,"load:a")).toHaveAttribute("aria-pressed","true");
+ await pin(page,"load:b").click();
  await ready(page);
- const shortedLoad = field.getByRole("button",{name:"Нагрузка",exact:true});
- await expect(field.locator("[data-load-lead]")).toHaveCount(2);
- await expect(shortedLoad.locator("g path")).toHaveAttribute("d","M-24 0H24");
- await part("diode");
+ expect((await nets(page)).find(net=>net.includes("load:a"))).toContain("load:b");
+ await page.getByRole("slider",{name:"Точка наблюдения x"}).press("End");
+ await page.locator(".network-timing summary").click();
+ await page.getByLabel("Физическое время t, ms").fill("6");
+ await expect.poll(async()=>Number(await lab.getAttribute("data-probe-u"))).toBeCloseTo(0,10);
+ await expect.poll(async()=>Number(await lab.getAttribute("data-probe-i"))).toBeCloseTo(4,10);
+ await page.locator(".network-timing summary").click();
+ await ready(page);
+ expect(await wireIds("[data-load-lead]")).toEqual(expect.arrayContaining(previousLeads));
+ expect((await wireIds("[data-circuit-wire]")).filter(id=>!previousWires.includes(id))).toHaveLength(1);
+ await page.getByRole("button",{name:"Элементы",exact:true}).click();
+ await page.locator('[data-network-tool="diode"]').click();
  await field.getByRole("button",{name:"Конец линии",exact:true}).press("Enter");
  await ready(page);
  await field.getByRole("button",{name:"Нагрузка",exact:true}).press("Enter");
@@ -355,75 +376,107 @@ test("cursor placement, ordinary wire and nonlinear diode use the real solver",a
 });
 
 
-test("ordinary R, L and C terminate the line and deleting the load opens the branch",async({page})=>{
+test("ordinary R, L and C terminate the line and deleting each load leaves its open ends",async({page})=>{
  await page.goto(path);await ready(page);
- const field=canvas(page),lab=page.locator("[data-network-lab]");
- for(const [tool,symbol,method] of [
-   ["r","resistor","exact-fronts"],["l","inductor","characteristics-trapezoid"],["c","capacitor","characteristics-trapezoid"],
+ const field=canvas(page),lab=network(page);
+ const probe=page.getByRole("slider",{name:"Точка наблюдения x"});
+ const time=page.getByLabel("Физическое время t, ms");
+ for(const [kind,id,symbol,method] of [
+   ["r","R1","resistor","exact-fronts"],["l","L1","inductor","characteristics-trapezoid"],
+   ["c","C1","capacitor","characteristics-trapezoid"],
  ]){
-   await page.getByRole("button",{name:"Элементы",exact:true}).click();
-   await page.locator(`[data-network-tool="${tool}"]`).click();
-   await field.getByRole("button",{name:"Конец линии",exact:true}).press("Enter");
-   await ready(page);
-   const load=field.getByRole("button",{name:"Нагрузка",exact:true});
+   await tool(page,kind).click();
+   await pin(page,"load:a").press("Enter");
+   await pin(page,"load:b").press("Enter");
+   const load=part(page,id);
    await expect(load.locator(`[data-symbol="${symbol}"]`)).toBeVisible();
+   await ready(page);
    await expect(lab).toHaveAttribute("data-method",method);
+   expect((await nets(page)).find(net=>net.includes("load:a"))).toContain(id+":a");
+   expect((await nets(page)).find(net=>net.includes("load:b"))).toContain(id+":b");
+   await load.press("Enter");
+   await lab.getByRole("button",{name:"Удалить",exact:true}).click();
+   await expect(load).toHaveCount(0);
+   await ready(page);
+   await expect(lab).toHaveAttribute("data-method","exact-fronts");
  }
- await field.getByRole("button",{name:"Нагрузка",exact:true}).press("Enter");
- await page.locator(".network-inspector").getByRole("button",{name:"Удалить",exact:true}).click();
- await ready(page);
- await expect(field.getByRole("button",{name:"Нагрузка",exact:true}).locator("circle")).toHaveCount(2);
- await expect(lab).toHaveAttribute("data-method","exact-fronts");
+ expect((await nets(page)).find(net=>net.includes("load:a"))).not.toContain("load:b");
+ await expect(field.locator('[data-component-id="load"] circle')).toHaveCount(2);
+ await probe.press("End");
+ await page.locator(".network-timing summary").click();
+ await time.fill("6");
+ await expect.poll(async()=>Number(await lab.getAttribute("data-probe-u"))).toBeCloseTo(200,10);
+ await expect(lab).toHaveAttribute("data-probe-i","0");
 });
 
-test("a detached capacitor holds its inserted position, survives reload, then connects and rewires through the worker",async({page})=>{
- await page.goto(path);
- await ready(page);
- const field=canvas(page),lab=page.locator("[data-network-lab]");
+test("a detached capacitor holds its position, survives reload, then connects and rewires through the worker",async({page})=>{
+ await page.goto(path);await ready(page);
+ const field=canvas(page),lab=network(page);
  const revision=await lab.getAttribute("data-model-revision");
- await page.getByRole("button",{name:"Элементы",exact:true}).click();
- await page.locator('[data-network-tool="c"]').click();
+ await tool(page,"c").click();
  const blank=await position(page,400,90);
  await page.mouse.click(blank.x,blank.y);
  const draft=field.locator('[data-detached="c"]');
  await expect(draft).toBeVisible();
+ const id=(await draft.getAttribute("data-component-id"))!;
  await expect(lab).toHaveAttribute("data-model-revision",revision!);
- await page.locator(".network-tray-close").click();
- await draft.locator(".circuit-component-hit").scrollIntoViewIfNeeded();
- await page.waitForFunction(() => {
-   const part = document.querySelector('[data-detached="c"] .circuit-component-hit');
-   const box = part?.getBoundingClientRect();
-   return !!box && !!document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('[data-detached="c"]');
- });
- const start=await middle(draft.locator(".circuit-component-hit"));
+ const handle=draft.locator(".circuit-component-hit");
+ await handle.scrollIntoViewIfNeeded();
+ await expect.poll(() => handle.evaluate(element => {
+   const box=element.getBoundingClientRect();
+   return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest("[data-component-id]") ===
+     element.closest("[data-component-id]");
+ })).toBe(true);
+ const start=await middle(handle);
  const original=await draft.getAttribute("transform");
- expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest("[data-component-id]")?.getAttribute("data-component-id"),start)).toBe("draft-1");
+ expect(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest("[data-component-id]")?.getAttribute("data-component-id"),start)).toBe(id);
  await page.mouse.move(start.x,start.y);await page.mouse.down();
  await page.mouse.move(start.x+125,start.y+35,{steps:8});
  await expect(draft).toHaveAttribute("transform",original!);
  await page.mouse.up();
  await expect(draft).toHaveAttribute("transform",original!);
  await expect(lab).toHaveAttribute("data-model-revision",revision!);
- const moved=await draft.getAttribute("transform");
  await page.reload();await ready(page);
- await expect(draft).toHaveAttribute("transform",moved!);
+ await expect(draft).toHaveAttribute("transform",original!);
  await draft.press("Enter");
- await page.getByRole("button",{name:"Подключить",exact:true}).click();
- await field.getByRole("button",{name:"Шунт к опоре · TL1"}).press("Enter");
+ await lab.locator("[data-circuit-attach-detached]").click();
+ await pin(page,"TL1:b").press("Enter");
+ await pin(page,"load:b").press("Enter");
  await ready(page);
  await expect(draft).toHaveCount(0);
  await expect(lab).toHaveAttribute("data-method","characteristics-trapezoid");
- const connected=field.locator("[data-contact=C1]");
+ const connected=part(page,id);
  await connected.press("Enter");
- await page.getByRole("spinbutton",{name:"C, µF"}).fill("20");
+ const capacitance=lab.getByRole("spinbutton",{name:"Ёмкость, F",exact:true});
+ await capacitance.fill("0.00002");
+ await capacitance.press("Enter");
  await ready(page);
- await page.getByRole("button",{name:"Переподключить",exact:true}).click();
- await field.getByRole("button",{name:"Начать перемычку от узла 0"}).press("Enter");
- await field.getByRole("button",{name:"Узел соединения · 1"}).press("Enter");
+ expect((await nets(page)).find(net=>net.includes(id+":b"))).toContain("load:b");
+ const lead=field.locator(`[data-wire-endpoint="${id}:b"]`);
+ const wireId=(await lead.getAttribute("data-circuit-wire"))!;
+ await lead.scrollIntoViewIfNeeded();
+ const hit=await lead.evaluate(wire=>{
+   const trace=wire as unknown as SVGPolylineElement;
+   const matrix=trace.getScreenCTM()!;
+   const length=trace.getTotalLength();
+   for(let i=1;i<16;i++){
+     const {x,y}=trace.getPointAtLength(length*i/16).matrixTransform(matrix);
+     if(document.elementFromPoint(x,y)===trace)return {x,y};
+   }
+   throw new Error("No clickable segment on the capacitor lead");
+ });
+ await page.mouse.click(hit.x,hit.y);
+ await lab.getByRole("button",{name:`Удалить ${wireId}`,exact:true}).click();
+ expect((await nets(page)).find(net=>net.includes(id+":b"))).toEqual([id+":b"]);
+ await lab.locator("[data-circuit-edit-points]:visible").click();
+ await pin(page,id+":b").press("Enter");
+ await pin(page,"TL1:a").press("Enter");
  await ready(page);
+ await expect(lab).toHaveAttribute("data-method","characteristics-trapezoid");
+ expect((await nets(page)).find(net=>net.includes(id+":b"))).toContain("TL1:a");
+ expect((await nets(page)).find(net=>net.includes(id+":a"))).toContain("TL1:b");
  await connected.press("Enter");
- await expect(page.getByRole("spinbutton",{name:"C, µF"})).toHaveValue("20");
- await expect(page.getByRole("button",{name:"Сменить второй узел"})).toBeVisible();
+ await expect(capacitance).toHaveValue("0.00002");
 });
 
 

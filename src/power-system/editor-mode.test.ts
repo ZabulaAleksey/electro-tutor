@@ -16,7 +16,7 @@ it("keeps four laboratory adapters and the free editor independent", () => {
   expect(reactiveLcMode.availableParts(doc(reactiveLcMode))).toEqual(["l", "c"]);
   expect(steadyCircuitMode.availableParts(doc(steadyCircuitMode))).not.toContain("diode");
   expect(transientCircuitMode.readModel(transientCircuitMode.createDefaultDocument()).sections).toHaveLength(1);
-  expect(transientCircuitMode.availableParts(doc(transientCircuitMode))).toEqual([]);
+  expect(transientCircuitMode.availableParts(doc(transientCircuitMode))).toEqual(["r", "l", "c", "voltage", "current", "switch"]);
   expect(transientCircuitMode.availableParts(doc(steadyCircuitMode))).toContain("line");
   for (const adapter of adapters.filter(mode => mode !== powerSystemEditorMode)) {
     expect(adapter.availableParts(doc(adapter)).some(kind => kind.startsWith("power-"))).toBe(false);

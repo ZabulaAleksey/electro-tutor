@@ -14,7 +14,7 @@ it("gives the free editor an empty document and the generic palette", () => {
 it("opens the transient starter template and validates a free-form line graph", () => {
   const initial = transientCircuitMode.createDefaultDocument();
   expect(transientCircuitMode.readModel(initial)).toEqual(STARTER_NETWORK);
-  expect(transientCircuitMode.availableParts(parseCircuit(initial).drawing)).toEqual([]);
+  expect(transientCircuitMode.availableParts(parseCircuit(initial).drawing)).toEqual(["r", "l", "c", "voltage", "current", "switch"]);
   const line = lineDemoDrawing();
   expect(transientCircuitMode.availableParts(line)).toEqual(circuitPartKinds);
   expect(transientCircuitMode.readModel(serializeCircuit(line, defaultCircuitSettings)).sections[0].id).toBe("TL1");

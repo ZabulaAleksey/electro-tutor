@@ -1,6 +1,7 @@
 import { parts } from "../circuit/drawing";
 import { parseTopologyLabDocument, type TopologyLabDocument } from "../circuit/topology-session";
-import type { CircuitComponent, CircuitTopology, CircuitWire } from "../circuit/topology";
+import { netlist, type CircuitComponent, type CircuitTopology, type CircuitWire } from "../circuit/topology";
+import type { VariableLineDiagnosticBindings } from "./contracts";
 import { defaultVariableLineInput } from "./profiles";
 
 const sourceId = "E1";
@@ -58,6 +59,8 @@ function project(document: TopologyLabDocument) {
   let loadBoundaryFound = false;
   let sourceOhms = 0;
   let loadOhms = 0;
+  const sourceResistors: CircuitComponent[] = [];
+  const loadResistors: CircuitComponent[] = [];
   while (true) {
     const wire = used.get(endpoint);
     if (!wire) throw Error("variable-circuit");
@@ -74,21 +77,39 @@ function project(document: TopologyLabDocument) {
       if (!Number.isFinite(value) || value <= 0) throw Error("variable-resistance");
       if (lineFound) {
         loadOhms += value;
+        loadResistors.push(part);
         loadBoundaryFound ||= part.id === loadResistanceId;
       } else {
         sourceOhms += value;
+        sourceResistors.push(part);
         sourceBoundaryFound ||= part.id === sourceResistanceId;
       }
     } else throw Error("variable-circuit");
     endpoint = part.terminals[entry === part.terminals[0] ? 1 : 0];
   }
   if (!lineFound || !sourceBoundaryFound || !loadBoundaryFound || visited.size !== components.length) throw Error("variable-circuit");
-  return { sourceOhms, loadOhms, insertionWires };
+  return { sourceOhms, loadOhms, insertionWires, sourceResistors, loadResistors };
 }
 
 export function variableLineBoundaries(document: TopologyLabDocument) {
   const { sourceOhms, loadOhms } = project(document);
   return { sourceOhms, loadOhms };
+}
+
+export function variableLineDiagnosticBindings(document: TopologyLabDocument): VariableLineDiagnosticBindings {
+  const { sourceResistors, loadResistors } = project(document);
+  const netByEndpoint = new Map(netlist(document.topology).flatMap(net => net.map(id => [id, net[0]] as const)));
+  function tags(parts: readonly CircuitComponent[]) {
+    const terminalIds = parts.flatMap(part => part.terminals);
+    return { elementIds: parts.map(part => part.id), terminalIds,
+      netIds: [...new Set(terminalIds.flatMap(id => netByEndpoint.get(id) ?? []))] };
+  }
+  return {
+    line: tags(document.topology.components.filter(part => part.id === lineId)),
+    source: tags(document.topology.components.filter(part => part.id === sourceId)),
+    "source-boundary": tags(sourceResistors),
+    "load-boundary": tags(loadResistors),
+  };
 }
 
 export function variableLineSeriesWires(document: TopologyLabDocument): readonly string[] {

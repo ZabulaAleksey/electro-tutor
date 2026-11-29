@@ -1,3 +1,4 @@
+import { diagnosticOf } from "./diagnostic";
 import { describe, expect, it } from "vitest";
 import { limits, reactance, resonances, solveCircuit, type Circuit } from "../models/reactive-two-port";
 import { maxCircuitFileBytes, parseCircuit } from "./document";
@@ -136,4 +137,18 @@ describe("LC archives and exact reduction", () => {
     expect(protectedMiddle.steps).toEqual([]);
     expect(protectedMiddle.result).toEqual(analyzeLcExperiment(reopened));
   });
+});
+
+it("retains known invalid capacitor provenance when native archive validation rejects it", () => {
+  const original = newLcExperiment();
+  const corrupt = { ...original, topology: { ...original.topology, components: original.topology.components.map(part =>
+    part.id === "C1" ? { ...part, parameters: { ...part.parameters, farad: -0.0001 } } : part) } };
+  let diagnostic: ReturnType<typeof diagnosticOf>;
+  try { readLcExperiment(JSON.stringify(corrupt)); }
+  catch (error) { diagnostic = diagnosticOf(error); }
+  expect(diagnostic).toMatchObject({
+    code: "invalid-lc-value", scope: "reactive-lc", category: "parameter", phase: "editing", confidence: "identified",
+    elementIds: ["C1"], terminalIds: ["C1:a", "C1:b"],
+  });
+  expect(readLcExperiment(JSON.stringify(original))).toEqual(original);
 });

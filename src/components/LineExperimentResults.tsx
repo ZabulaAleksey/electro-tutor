@@ -3,26 +3,33 @@ import EngineeringPlot from "../engineering/EngineeringPlot";
 import { downloadSvg } from "../engineering/exportSvg";
 import { formatEngineeringValue } from "../engineering/format";
 import type { EngineeringPlotData, PlotPoint } from "../engineering/plot";
-import { at, spatial, timeTrace, type Network, type Quantity, type WaveRun } from "../transient/network";
+import { at, selectedSectionRun, spatial, timeTrace, type Network, type Quantity, type WaveRun } from "../transient/network";
+import type { GraphNetwork, GraphWaveRun } from "../transient/graph-network";
+import { makeCircuitDiagnostic, type CircuitDiagnostic } from "../circuit/diagnostic";
 import { networkError } from "../transient/network-copy";
 import type { Language } from "../types";
+import { circuitDiagnosticText } from "./circuit-diagnostic-copy";
 import "./LineExperimentResults.css";
 
 type Observation = { xM: number; timeS: number };
+type SimulationModel = Network | GraphNetwork;
+type SimulationRun = WaveRun | GraphWaveRun;
+type WorkerError = { error: string; diagnostic?: CircuitDiagnostic; partialRun?: GraphWaveRun };
 type ResultsProps = {
   language: Language;
   sectionId: string;
-  model: Network;
+  model: SimulationModel;
   showResults: boolean;
   onShowResults: () => void;
   onBack: () => void;
+  onLocateDiagnostic: (diagnostic: CircuitDiagnostic) => void;
   durationS: number;
   onDurationChange: (seconds: number) => void;
   observation: Observation;
   onObservationChange: (value: Observation) => void;
 };
-type WorkerReply = { id: number; progress: number } | { id: number; run: WaveRun } | { id: number; error: string };
-type Calculation = { model: Network } & ({ run: WaveRun } | { progress: number } | { error: string });
+type WorkerReply = { id: number } & ({ progress: number } | { run: SimulationRun } | WorkerError);
+type Calculation = { model: SimulationModel } & ({ run: SimulationRun } | { progress: number } | WorkerError);
 type Measure = "u" | "i";
 type Coordinate = "x" | "t";
 
@@ -50,20 +57,6 @@ const plotCoordinates = [["x", "u"], ["x", "i"], ["t", "u"], ["t", "i"]] as cons
 
 function clamp(value: number, upper: number) {
   return Math.max(0, Math.min(value, upper));
-}
-
-function selectedSectionRun(run: WaveRun, sectionId: string): WaveRun | undefined {
-  const index = run.config.sections.findIndex(({ id }) => id === sectionId);
-  if (index === -1) return undefined;
-
-  // The existing trace readers treat a section junction as part of the
-  // preceding section. Both port histories here belong to the selected section,
-  // so even x=0 and x=L use the selected side of a junction.
-  return {
-    ...run,
-    config: { ...run.config, sections: [run.config.sections[index]] },
-    ports: run.ports.slice(index * 2, index * 2 + 2),
-  };
 }
 
 function makePlot(axis: Coordinate, measure: Measure, maximum: number, range: readonly [number, number],
@@ -108,15 +101,15 @@ function WaveAnimation({ language, sectionId, samples, length, xM, scale }: {
   </svg>;
 }
 
-export default function LineExperimentResults({ language, sectionId, model, showResults, onShowResults, onBack, durationS, onDurationChange,
+export default function LineExperimentResults({ language, sectionId, model, showResults, onShowResults, onBack, onLocateDiagnostic, durationS, onDurationChange,
   observation, onObservationChange }: ResultsProps) {
   const t = copy[language];
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
-  const [requestedModel, requestModel] = useState<Network>();
+  const [requestedModel, requestModel] = useState<SimulationModel>();
   const calculate = showResults || requestedModel === model;
   const [calculation, setCalculation] = useState<Calculation>();
-  const [playback, setPlayback] = useState<{ model: Network; sectionId: string; startS: number }>();
+  const [playback, setPlayback] = useState<{ model: SimulationModel; sectionId: string; startS: number }>();
   const [durationDraft, setDurationDraft] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
   const liveObservation = useRef({ observation, publish: onObservationChange });
@@ -134,20 +127,22 @@ export default function LineExperimentResults({ language, sectionId, model, show
     const id = 1;
     let active = true;
     let worker: Worker;
+    const workerFailure = () => setCalculation({ model, error: "worker-launch",
+      diagnostic: makeCircuitDiagnostic("transient-line","transient-worker-unavailable","defect","integration") });
     try {
       worker = new Worker(new URL("../transient/network.worker.ts", import.meta.url), { type: "module" });
     } catch {
-      setCalculation({ model, error: "worker-launch" });
+      workerFailure();
       return;
     }
     worker.onmessage = ({ data }: MessageEvent<WorkerReply>) => {
       if (!active || data.id !== id) return;
       if ("progress" in data) setCalculation({ model, progress: data.progress });
       else if ("run" in data) setCalculation({ model, run: data.run });
-      else setCalculation({ model, error: data.error });
+      else setCalculation({ model, error: data.error, diagnostic: data.diagnostic, partialRun: data.partialRun });
     };
     worker.onerror = () => {
-      if (active) setCalculation({ model, error: "worker-launch" });
+      if (active) workerFailure();
     };
     worker.postMessage({ id, config: model, reportDevices: false });
     return () => {
@@ -157,12 +152,14 @@ export default function LineExperimentResults({ language, sectionId, model, show
   }, [model, calculate]);
 
   const result = calculation?.model === model ? calculation : undefined;
-  const run = result && "run" in result ? result.run : undefined;
+  const failure = result && "error" in result ? result : undefined;
+  const run = result && "run" in result ? result.run : failure?.partialRun;
+  const calculatedDurationS = run && "completedS" in run ? run.completedS : durationS;
   const sectionRun = useMemo(() => run && selectedSectionRun(run, sectionId), [run, sectionId]);
   const modelSection = model.sections.find(({ id }) => id === sectionId);
   const length = modelSection?.lengthM ?? 0;
   const xM = clamp(observation.xM, length);
-  const timeS = clamp(observation.timeS, durationS);
+  const timeS = clamp(observation.timeS, calculatedDurationS);
   const activePlayback = playback?.model === model && playback.sectionId === sectionId ? playback : undefined;
 
   useEffect(() => {
@@ -191,18 +188,21 @@ export default function LineExperimentResults({ language, sectionId, model, show
     i: waveQuantities.i.map(quantity => spatial(sectionRun, timeS, quantity)),
   }, [showResults, sectionRun, timeS]);
   const temporalData = useMemo(() => showResults && sectionRun && {
-    u: waveQuantities.u.map(quantity => timeTrace(sectionRun, xM, quantity)),
-    i: waveQuantities.i.map(quantity => timeTrace(sectionRun, xM, quantity)),
-  }, [showResults, sectionRun, xM]);
+    u: waveQuantities.u.map(quantity => timeTrace(sectionRun, xM, quantity, 0, calculatedDurationS)),
+    i: waveQuantities.i.map(quantity => timeTrace(sectionRun, xM, quantity, 0, calculatedDurationS)),
+  }, [showResults, sectionRun, xM, calculatedDurationS]);
   const reading = sectionRun && at(sectionRun, xM, timeS);
-  const numericError = result && "error" in result ? result.error : undefined;
+  const numericError = failure?.error;
+  const diagnostic = failure?.diagnostic;
   const error = !modelSection ? t.noSection : numericError === "worker-launch" ? t.worker
-    : numericError ? networkError(numericError, language) : undefined;
+    : diagnostic ? circuitDiagnosticText(diagnostic, language,
+      numericError ? networkError(numericError, language) : undefined) : numericError ? networkError(numericError, language) : undefined;
+  const warnings = run && "diagnostics" in run ? run.diagnostics : [];
   const ready = !!sectionRun && !error;
 
   function seek(seconds: number) {
     setPlayback(undefined);
-    onObservationChange({ xM, timeS: clamp(seconds, durationS) });
+    onObservationChange({ xM, timeS: clamp(seconds, calculatedDurationS) });
   }
   function probe(position: number) {
     onObservationChange({ xM: clamp(position, length), timeS });
@@ -242,21 +242,27 @@ export default function LineExperimentResults({ language, sectionId, model, show
       </form>
       <label className="line-a-slider">
         <span>{t.time} = {formatEngineeringValue(timeS, "s", language)}</span>
-        <input data-line-a-time aria-label={t.time} type="range" min={0} max={durationS}
-          step={durationS / 2_000} value={timeS} disabled={!ready} onChange={event => seek(Number(event.target.value))} />
+        <input data-line-a-time aria-label={t.time} type="range" min={0} max={calculatedDurationS}
+          step={calculatedDurationS / 2_000 || 1} value={timeS} disabled={!sectionRun} onChange={event => seek(Number(event.target.value))} />
       </label>
       <label className="line-a-slider">
         <span>{t.position} = {formatEngineeringValue(xM, "m", language)}</span>
         <input data-line-a-position aria-label={t.position} title={t.section} type="range" min={0} max={length}
-          step={length / 1_000 || 1} value={xM} disabled={!ready} onChange={event => probe(Number(event.target.value))} />
+          step={length / 1_000 || 1} value={xM} disabled={!sectionRun} onChange={event => probe(Number(event.target.value))} />
       </label>
     </div>
     </>}
-    {error && <p role="alert" className="line-a-calculation-error">{error}</p>}
+    {error && <p role="alert" className="line-a-calculation-error" data-circuit-diagnostic={diagnostic?.code}
+      data-circuit-diagnostic-phase={diagnostic?.phase} data-circuit-diagnostic-confidence={diagnostic?.confidence}>
+      {error} {diagnostic && showResults && diagnostic.elementIds.length > 0 &&
+        <button type="button" onClick={() => onLocateDiagnostic(diagnostic)}>{t.back}</button>}
+    </p>}
+    {showResults && warnings.map(warning => <p role="status" key={warning.code + warning.elementIds.join(",")}
+      data-circuit-diagnostic={warning.code}>{circuitDiagnosticText(warning, language)}</p>)}
     {calculate && !error && !ready && <p role="status" className="line-a-calculation-progress">
       <progress aria-label={t.wait} max={1} value={result && "progress" in result ? result.progress : undefined} /> {t.wait}
     </p>}
-    {ready && reading && spatialData && temporalData && sectionRun &&
+    {reading && spatialData && temporalData && sectionRun && calculatedDurationS > 0 &&
       <>
         <section className="line-a-animation" aria-label={t.animation}>
           <div className="line-a-readings">
@@ -271,7 +277,7 @@ export default function LineExperimentResults({ language, sectionId, model, show
             const id = `${measure}-${axis}`;
             const label = `${measure.toUpperCase()}(${axis})`;
             const range = measure === "u" ? sectionRun.rangeU : sectionRun.rangeI;
-            const domainEnd = axis === "x" ? length : durationS;
+            const domainEnd = axis === "x" ? length : calculatedDurationS;
             return <ResultPlot key={id} id={id} label={label} language={language}
               plot={makePlot(axis, measure, domainEnd, range, (axis === "x" ? spatialData : temporalData)[measure], t)}
               selected={[axis === "x" ? xM : timeS, reading[measure]]}

@@ -1,16 +1,21 @@
-import { readExactLcNominal } from "../models/lc-nominal";
 import { geometryAfterRemoval, readSchematicGeometry, type SchematicGeometry } from "./schematic-geometry";
 import { maxCircuitFileBytes } from "./document";
-import { optionalPartParameters, parts, validPartParameter, type PartKind } from "./drawing";
+import { checkPartParameters } from "./drawing";
+import { frozenComponent, readEditEquivalents } from "./topology-provenance";
 import { moveSeriesEquivalent, reduceTopologyRlc } from "./topology-equivalence";
 import { createCrossSlot, insertTopologyComponent, listTopologySlots, resolveTopologySlot, type TopologySide, type TopologySlot } from "./topology-slots";
 import { removeDevicePreservingNets, validateCircuit, type CircuitComponent, type CircuitTopology, type CircuitWire } from "./topology";
 import { removeParallelBranch } from "./topology-branch-removal";
+import { componentsAffectedByConnection, normalizeEditableRlc, reducedComponentIds,
+  type RlcEditEquivalent } from "./topology-edit-reduction";
+import { connectTopologyPoints, listTopologyConnectionPoints, removeOpenTopologyDevice,
+  type TopologyConnectionTarget, type TopologyPointConnection } from "./topology-point-connection";
 import { breakTopologyWire, clearTopologyDevices, matchingOpenWire, planSeriesBypass, restoreTopologyWire } from "./topology-operations";
 
 export type TopologyLabDocument = Readonly<{
   kind: "electrotutor-topology-lab";
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
+  equivalents?: readonly RlcEditEquivalent[];
   brokenWires?: readonly CircuitWire[];
   topology: CircuitTopology;
   observedEndpoints: readonly string[];
@@ -20,8 +25,12 @@ export type TopologyLabDocument = Readonly<{
 
 export type TopologyCommand =
   | { type: "insert"; slot: TopologySlot; component: CircuitComponent }
+  | { type: "connect-points"; first: TopologyConnectionTarget; second: TopologyConnectionTarget; component?: CircuitComponent;
+    normalize?: boolean; protectedEndpoints?: readonly string[];
+    geometry?: (result: TopologyPointConnection, normalized?: CircuitTopology) => SchematicGeometry | undefined }
+  | { type: "normalize" }
   | { type: "move-series-equivalent"; slot: Extract<TopologySlot, { kind: "series" }>; componentId: string; extra: number }
-  | { type: "remove"; componentId: string; mode: "device" | "branch" | "conductor"; protectedEndpoints?: readonly string[]; preserveObservations?: boolean; allowPortShort?: boolean }
+  | { type: "remove"; componentId: string; mode: "device" | "branch" | "conductor" | "open"; protectedEndpoints?: readonly string[]; preserveObservations?: boolean; allowPortShort?: boolean }
   | { type: "break-wire" | "restore-wire"; wireId: string }
   | { type: "clear"; retainedIds: readonly string[] };
 
@@ -41,21 +50,12 @@ function checkBytes(text: string) {
 function checkComponent(part: CircuitComponent) {
   const fourTerminalLine = part.kind === "line" && part.terminals.length === 4
     && ["a", "b", "return-in", "return-out"].every((role, index) => part.terminals[index] === part.id + ":" + role);
-  if (!Object.hasOwn(parts, part.kind) || (part.terminals.length !== 2 && !fourTerminalLine)) {
-    throw Error("unsupported-component");
-  }
-  const defaults = parts[part.kind as PartKind].parameters as Record<string, unknown>;
-  readExactLcNominal(part);
-  const entries = Object.entries(part.parameters).filter(([key]) => key !== "lcExact");
-  if (Object.keys(defaults).some((key) => !optionalPartParameters.has(key) && !Object.hasOwn(part.parameters, key))
-    || entries.some(([key, value]) => !Object.hasOwn(defaults, key) || typeof value !== typeof defaults[key]
-      || (typeof value === "number" && !validPartParameter(key, value)))) {
-    throw Error("invalid-parameter");
-  }
+  if (part.terminals.length !== 2 && !fourTerminalLine) throw Error("unsupported-component");
+  checkPartParameters(part);
 }
 
 function normalizedOpenWires(input: Record<string, unknown>, graph: CircuitTopology): CircuitWire[] {
-  if (input.schemaVersion === 1) return [];
+  if (input.schemaVersion === 1 || input.schemaVersion === 3 && input.brokenWires === undefined) return [];
   const stored = input.brokenWires;
   if (!Array.isArray(stored) || !stored.length || stored.length + graph.wires.length > 800) {
     throw Error("invalid-broken-wires");
@@ -93,12 +93,13 @@ export function avoidReservedWireIds(document: TopologyLabDocument, graph: Circu
 }
 
 function validatedDocument(input: unknown): TopologyLabDocument {
-  if (!isRecord(input) || input.kind !== "electrotutor-topology-lab" || (input.schemaVersion !== 1 && input.schemaVersion !== 2)) {
+  if (!isRecord(input) || input.kind !== "electrotutor-topology-lab" || (input.schemaVersion !== 1 && input.schemaVersion !== 2 && input.schemaVersion !== 3)) {
     throw Error("unsupported-version");
   }
   const { topology, observedEndpoints, attachmentSides } = input;
   const fields = ["kind", "schemaVersion", "topology", "observedEndpoints", "attachmentSides", "geometry"];
-  if (input.schemaVersion === 2) fields.push("brokenWires");
+  if (input.schemaVersion >= 2) fields.push("brokenWires");
+  if (input.schemaVersion === 3) fields.push("equivalents");
   if (Object.keys(input).some(key => !fields.includes(key)) || !Array.isArray(observedEndpoints) || !Array.isArray(attachmentSides)
     || validateCircuit(topology).length) {
     throw Error("invalid-topology-document");
@@ -113,6 +114,7 @@ function validatedDocument(input: unknown): TopologyLabDocument {
   }
   graph.components.forEach(checkComponent);
   const opened = normalizedOpenWires(input, graph);
+  const equivalents = readEditEquivalents(input.equivalents, graph, opened);
   const drawingGraph = opened.length ? { ...graph, wires: [...graph.wires, ...opened] } : graph;
   const endpoints = new Set([...graph.junctions, ...graph.components.flatMap((part) => part.terminals)]);
   const componentIds = new Set(graph.components.map(({ id }) => id));
@@ -131,10 +133,7 @@ function validatedDocument(input: unknown): TopologyLabDocument {
     return Object.freeze({ componentId: entry.componentId, side: entry.side });
   });
   const normalizedGraph = Object.freeze({
-    components: Object.freeze([...graph.components].sort(byId).map((part) => Object.freeze({
-      id: part.id, kind: part.kind, terminals: Object.freeze([...part.terminals]),
-      parameters: Object.freeze(Object.fromEntries(Object.entries(part.parameters).sort(([a], [b]) => compare(a, b)))),
-    }))),
+    components: Object.freeze([...graph.components].sort(byId).map(frozenComponent)),
     junctions: Object.freeze([...graph.junctions].sort(compare)),
     wires: Object.freeze([...graph.wires].sort(byId).map(({ id, from, to }) => Object.freeze({ id, from, to }))),
   });
@@ -142,6 +141,7 @@ function validatedDocument(input: unknown): TopologyLabDocument {
     kind: "electrotutor-topology-lab",
     schemaVersion: input.schemaVersion,
     topology: normalizedGraph,
+    ...(equivalents.length ? { equivalents } : {}),
     ...(opened.length ? { brokenWires: Object.freeze(opened.map(wire => Object.freeze(wire))) } : {}),
     observedEndpoints: Object.freeze([...observedEndpoints].sort(compare)),
     ...(input.geometry === undefined ? {} : { geometry: readSchematicGeometry(input.geometry, drawingGraph) }),
@@ -173,6 +173,10 @@ export class TopologySession {
     return listTopologySlots(this.#document.topology, this.#document.observedEndpoints);
   }
 
+  listConnectionPoints() {
+    return listTopologyConnectionPoints(this.#document.topology);
+  }
+
   crossSlot(from: string, to: string) {
     return createCrossSlot(this.#document.topology, from, to, this.#document.observedEndpoints);
   }
@@ -187,11 +191,49 @@ export class TopologySession {
     let sides = attachmentSides;
     let opened = this.#document.brokenWires ?? [];
     let geometry = this.#document.geometry;
+    let equivalents = this.#document.equivalents ?? [];
+
+    function reduce(pointDraft: CircuitTopology, protectedEndpoints: readonly string[], affectedComponentIds?: ReadonlySet<string>,
+      boundaryEndpoints?: readonly string[]) {
+      return normalizeEditableRlc(pointDraft, {
+        observedEndpoints: protectedEndpoints, brokenWires: opened, equivalents, affectedComponentIds, boundaryEndpoints,
+      });
+    }
+
+    function applyReduction(reduction: ReturnType<typeof normalizeEditableRlc>) {
+      next = reduction.topology;
+      equivalents = reduction.equivalents;
+      if (!geometry) return;
+      for (const step of reduction.geometrySteps) {
+        geometry = geometryAfterRemoval(geometry, step.before, opened, [...step.after, ...opened], step.bypassTerminals);
+      }
+    }
+
     if (command.type === "insert") {
       next = avoidReservedWireIds(this.#document, insertTopologyComponent(topology, command.slot, command.component, observedEndpoints));
       if (command.slot.kind === "parallel") {
         sides = [...sides, { componentId: command.component.id, side: command.slot.side }];
       }
+    } else if (command.type === "connect-points") {
+      if (command.component) {
+        checkComponent(command.component);
+        const reserved = new Set(reducedComponentIds(equivalents));
+        if ([command.component.id, ...command.component.terminals].some(id => reserved.has(id))) throw Error("reserved-component-id");
+      }
+      const result = connectTopologyPoints(topology, { ...command, brokenWires: opened });
+      if (result.action === "noop") return;
+      next = result.topology;
+      if (result.restoredWireId) opened = opened.filter(({ id }) => id !== result.restoredWireId);
+      const affected = command.component ? new Set([command.component.id]) : componentsAffectedByConnection(topology, next);
+      const reduction = command.normalize === false ? undefined
+        : reduce(next, [...observedEndpoints, ...(command.protectedEndpoints ?? [])], affected, result.branchBoundaries);
+      geometry = command.geometry ? command.geometry(result, reduction?.geometrySteps.length ? reduction.topology : undefined)
+        : geometry && geometryAfterRemoval(geometry, topology.wires, this.#document.brokenWires ?? [], [...next.wires, ...opened]);
+      if (reduction) applyReduction(reduction);
+    } else if (command.type === "normalize") {
+      const reduction = reduce(topology, observedEndpoints);
+      if (reduction.geometrySteps.length === 0) return;
+      applyReduction(reduction);
     } else if (command.type === "move-series-equivalent") {
       const target = resolveTopologySlot(topology, command.slot, observedEndpoints);
       if (target.kind !== "series") throw Error("invalid-series-slot");
@@ -211,14 +253,17 @@ export class TopologySession {
         if (restored) opened = opened.filter(wire => wire.id !== restored.id);
       } else if (command.mode === "branch") {
         next = removeParallelBranch(topology, command.componentId, observedEndpoints, reserved);
+      } else if (command.mode === "open") {
+        const protectedEndpoints = [...observedEndpoints, ...(command.protectedEndpoints ?? [])];
+        next = removeOpenTopologyDevice(topology, command.componentId, protectedEndpoints, opened);
       } else {
         next = removeDevicePreservingNets(topology, command.componentId, observed, reserved);
       }
       const survivingIds = new Set(next.components.map(({ id }) => id));
       sides = sides.filter(({ componentId }) => survivingIds.has(componentId));
       const previousBreaks = this.#document.brokenWires ?? [];
-      geometry = geometry && topology.components.some(part => part.kind === "port" ||
-        part.kind === "line" && part.terminals.length === 4)
+      geometry = geometry && (command.mode === "open" || topology.components.some(part => part.kind === "port" ||
+        part.kind === "line" && part.terminals.length === 4))
         ? geometryAfterRemoval(geometry, topology.wires, previousBreaks, [...next.wires, ...opened],
           command.mode === "conductor" ? removed.terminals : undefined)
         : undefined;
@@ -242,20 +287,32 @@ export class TopologySession {
 
     const endpoints = new Set([...next.junctions, ...next.components.flatMap(part => part.terminals)]);
     opened = opened.filter(wire => endpoints.has(wire.from) && endpoints.has(wire.to));
+    const activeIds = new Set(next.components.map(({ id }) => id));
+    equivalents = equivalents.filter(({ componentId }) => activeIds.has(componentId));
     const updated = validatedDocument({
       kind: this.#document.kind,
-      schemaVersion: opened.length ? 2 : 1,
+      schemaVersion: equivalents.length || this.#document.schemaVersion === 3 ? 3 : opened.length ? 2 : 1,
       topology: next,
       observedEndpoints: observedEndpoints.filter(endpoint => endpoints.has(endpoint)),
-      attachmentSides: sides,
+      attachmentSides: sides.filter(({ componentId }) => activeIds.has(componentId)),
+      ...(equivalents.length ? { equivalents } : {}),
       ...(geometry ? { geometry } : {}),
       ...(opened.length ? { brokenWires: opened } : {}),
     });
-    if (JSON.stringify(updated) === JSON.stringify(this.#document)) return;
+    this.#commit(updated);
+  }
+
+  #commit(updated: TopologyLabDocument): boolean {
+    if (JSON.stringify(updated) === JSON.stringify(this.#document)) return false;
     this.#past.push(this.#document);
     if (this.#past.length > historyLimit) this.#past.shift();
     this.#document = updated;
     this.#future = [];
+    return true;
+  }
+
+  import(text: string) {
+    return this.#commit(parseTopologyLabDocument(text));
   }
 
   undo() {

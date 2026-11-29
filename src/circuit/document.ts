@@ -1,4 +1,5 @@
-import { defaultBoard, optionalPartParameters, parts, validPartParameter, type BoardSize, type Drawing, type PartKind, type Placement, type Point } from "./drawing";
+import { checkPartParameters, defaultBoard, type BoardSize, type Drawing, type Placement, type Point } from "./drawing";
+import { readEditEquivalents } from "./topology-provenance";
 import { clearGeometry, routeDrawing, type Routing } from "./routing";
 import { validateCircuit, type CircuitTopology } from "./topology";
 
@@ -7,7 +8,8 @@ export const defaultCircuitSettings: CircuitSettings = { grid: 10, showGrid: fal
 export const maxCircuitFileBytes = 160_000;
 
 export type CircuitDocument = {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
+  equivalents?: Drawing["equivalents"];
   topology: CircuitTopology;
   geometry: { positions: Record<string, Placement>; junctionPositions: Record<string, Point>; board?: BoardSize };
   metadata: { title: string; extension?: Drawing["extension"] };
@@ -25,8 +27,10 @@ function parsePoint(value: unknown, board: BoardSize): Point {
 }
 
 export function serializeCircuit(drawing: Drawing, settings: CircuitSettings, title = ""): string {
+  const equivalents = readEditEquivalents(drawing.equivalents, drawing.topology);
   const document: CircuitDocument = {
-    schemaVersion: 2, topology: drawing.topology,
+    schemaVersion: equivalents.length ? 3 : 2, topology: drawing.topology,
+    ...(equivalents.length ? { equivalents } : {}),
     geometry: { positions: drawing.positions, junctionPositions: drawing.junctionPositions, board: drawing.board },
     metadata: { title, extension: drawing.extension }, settings,
   };
@@ -38,7 +42,8 @@ export function serializeCircuit(drawing: Drawing, settings: CircuitSettings, ti
 export function parseCircuit(text: string): { drawing: Drawing; settings: CircuitSettings; routing: Routing; title: string } {
   if (new TextEncoder().encode(text).length > maxCircuitFileBytes) throw Error("file-limit");
   const value: unknown = JSON.parse(text);
-  if (!isRecord(value) || (value.schemaVersion !== 1 && value.schemaVersion !== 2)) throw Error("unsupported-version");
+  if (!isRecord(value) || value.schemaVersion !== 1 && value.schemaVersion !== 2 &&
+    (value.schemaVersion !== 3 || !Array.isArray(value.equivalents))) throw Error("unsupported-version");
   const { topology, geometry, metadata } = value;
   const settings = value.schemaVersion === 1 && isRecord(value.settings)
     ? { ...value.settings, snap: true } : value.settings;
@@ -61,21 +66,17 @@ export function parseCircuit(text: string): { drawing: Drawing; settings: Circui
   const grid = settings.grid;
   if (typeof grid !== "number" || ![5, 10, 20].includes(grid) ||
     typeof settings.showGrid !== "boolean" || typeof settings.zigzag !== "boolean" || typeof settings.snap !== "boolean") throw Error("invalid-settings");
+  const equivalents = value.schemaVersion === 3 ? readEditEquivalents(value.equivalents, graph) : [];
   const drawing: Drawing = {
+    ...(equivalents.length ? { equivalents } : {}),
     topology: graph, positions: Object.create(null), junctionPositions: Object.create(null),
     ...(geometry.board === undefined ? {} : { board: { width: board.width, height: board.height } }),
     ...(extension ? { extension: { adapter: extension.adapter as string, data: extension.data } } : {}),
   };
   const size = drawing.board ?? defaultBoard;
   for (const component of graph.components) {
-    if (!Object.hasOwn(parts, component.kind) || component.terminals.length !== 2) throw Error("unsupported-component");
-    const defaults = parts[component.kind as PartKind].parameters;
-    const entries = Object.entries(component.parameters);
-    if (Object.keys(defaults).some(key => !optionalPartParameters.has(key) && !Object.hasOwn(component.parameters, key)) || entries.some(([key, parameter]) =>
-      !Object.hasOwn(defaults, key) || typeof parameter !== typeof (defaults as Record<string, unknown>)[key] ||
-      (typeof parameter === "number" && !validPartParameter(key, parameter)))) {
-      throw Error("invalid-parameter");
-    }
+    if (component.terminals.length !== 2) throw Error("unsupported-component");
+    checkPartParameters(component);
     const raw = geometry.positions[component.id];
     const point = parsePoint(raw, size);
     if (!isRecord(raw) || typeof raw.rotation !== "number" || !Number.isFinite(raw.rotation) ||

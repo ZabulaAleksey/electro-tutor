@@ -45,11 +45,18 @@ test("a new transient experiment switches the source independently of the line e
   await page.locator(".network-inspector").getByRole("button", { name: "Удалить", exact: true }).click();
   await expect(key).toHaveCount(0);
   await expect(lab).toHaveAttribute("data-calculation-ready", "true");
-  await page.getByRole("button", { name: "Элементы", exact: true }).click();
-  await page.getByRole("button", { name: "Ключ", exact: true }).click();
-  await canvas.getByRole("button", { name: "Перед первой секцией", exact: true }).press("Enter");
-  await expect(key).toHaveCount(1);
+  await lab.locator('[data-circuit-tool="switch"]').click();
+  const input = canvas.locator('[data-circuit-point-terminal="TL1:a"]');
+  await input.press("Enter");
+  await input.press("Enter");
+  const replacement = canvas.locator('[data-component-id="S1"]');
+  await expect(replacement).toHaveCount(1);
   await expect(lab).toHaveAttribute("data-calculation-ready", "true");
+  const nets: string[][] = JSON.parse((await lab.locator("[data-circuit-nets]").getAttribute("data-circuit-nets"))!);
+  expect(nets.find(net=>net.includes("TL1:a"))).toContain("S1:b");
+  expect(nets.find(net=>net.includes("source1:a"))).toContain("S1:a");
+  await sampleAtSixMilliseconds();
+  await expect.poll(async () => Number(await lab.getAttribute("data-probe-u"))).toBeGreaterThan(0);
 });
 
 test("adds a resistor to the matched load without selecting a nonexistent group symbol", async ({ page }) => {

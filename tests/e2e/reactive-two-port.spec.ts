@@ -45,8 +45,8 @@ test.describe("touch", () => {
     await input.setInputFiles({ name: "inductor.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ schema: legacySeries.schema, circuit: legacySeries.circuit.left })) });
     const result = page.locator("[data-lc-experiment-result]");
     await lab.locator('[data-line-palette="c"]').tap();
-    await lab.locator('[data-line-parallel-part="L1"]').tap();
-    await lab.locator('[data-line-parallel-side="right"]').tap();
+    await lab.locator('[data-line-connection-point][data-line-terminal="L1:a"]').tap();
+    await lab.locator('[data-line-connection-point][data-line-terminal="L1:b"]').tap();
     await lab.locator('[data-line-component="C1"]').tap();
     await lab.locator("[data-lc-nominal]").fill("50");
     await lab.locator("[data-lc-nominal]").press("Enter");

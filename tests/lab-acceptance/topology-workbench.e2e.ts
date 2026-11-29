@@ -46,15 +46,16 @@ async function verifySpacing(page: Page) {
       }
       return null;
     }
-    const controls = boxes("[data-topology-hit]:not([data-topology-slot-insert])");
+    const controls = boxes("[data-topology-hit]:not([data-topology-point])");
     const tiny = controls.find(({ left, right, top, bottom }) => right - left < 44 || bottom - top < 44);
     if (tiny) return "too-small:" + tiny.name;
     const drawing = boxes("[data-topology-component], [data-topology-junction]");
-    const active = boxes("[data-topology-slot-insert]");
+    const active = boxes("[data-topology-point]");
     if (active.some(({ left, right, top, bottom }) => right - left < 44 || bottom - top < 44)) {
-      return "too-small:canvas-slot";
+      return "too-small:canvas-point";
     }
-    return intersect(controls) ?? intersect([...drawing, ...active]);
+    const pointDots = boxes("[data-topology-point-terminal] [data-topology-point-dot]");
+    return intersect(controls) ?? intersect(active) ?? intersect([...drawing, ...pointDots]);
   });
   expect(issue).toBeNull();
 }
@@ -86,9 +87,13 @@ for (const width of [1440, 768, 390, 360]) {
           }
         }
         if (count === 200) {
-          const labels = await page.locator("[data-topology-target] option").allTextContents();
+          const edit = page.locator("[data-topology-edit-points]");
+          await edit.click();
+          const labels = await page.locator("[data-topology-point-terminal]").evaluateAll(items =>
+            items.map(item => item.getAttribute("aria-label")));
           expect(labels.length).toBeGreaterThan(10);
           expect(new Set(labels).size).toBe(labels.length);
+          await edit.click();
         }
         if (width === 1440 || width === 390) {
           const path = testInfo.outputPath(`topology-${count}-${width}.png`);
@@ -105,7 +110,7 @@ for (const width of [1440, 768, 390, 360]) {
   });
 }
 
-test("E3 from the free editor supports keyboard insertion, geometric side and JSON undo", async ({ page }, testInfo) => {
+test("E3 from the free editor supports keyboard insertion between specific terminals and JSON undo", async ({ page }, testInfo) => {
   await page.goto(playground("ru"));
   await page.locator("[data-topology-mode-link]").click();
   await expect(page).toHaveURL(new RegExp(topologyRoute("ru") + "$"));
@@ -113,27 +118,24 @@ test("E3 from the free editor supports keyboard insertion, geometric side and JS
   const count = await page.locator(components).count();
   const before = await snapshotDocument(page, testInfo, "e3-before");
 
-  await page.locator("[data-topology-context]").selectOption("R1");
-  const side = page.locator("[data-topology-side]");
-  const marker = page.locator("[data-topology-slot-marker]");
-  await side.selectOption("left");
-  await expect(marker).toHaveAttribute("data-topology-slot-marker", "left");
-  const first = await marker.getAttribute("transform");
-  await side.focus();
-  await side.press("End");
-  await expect(side).toHaveValue("right");
-  await expect(marker).toHaveAttribute("data-topology-slot-marker", "right");
-  expect(await marker.getAttribute("transform")).not.toBe(first);
-
-  await page.locator("[data-topology-target]").selectOption('parallel:["L1","R1"]:right');
-  await page.locator("[data-topology-insert]").press("Enter");
+  await page.locator("[data-topology-part]").selectOption("r");
+  const first = page.locator('[data-topology-point-terminal="J1:b"]');
+  const second = page.locator('[data-topology-point-terminal="L1:b"]');
+  await first.press("Enter");
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await expect(second).toHaveAttribute("data-topology-point-available", "true");
+  await second.press("Enter");
   await expect(page.locator(components)).toHaveCount(count + 1);
   const inserted = await snapshotDocument(page, testInfo, "e3-inserted");
   const original = JSON.parse(before);
   const after = JSON.parse(inserted);
   expect(after.topology.components).toHaveLength(original.topology.components.length + 1);
   expect(after.topology.wires).toEqual(expect.arrayContaining(original.topology.wires));
-  expect(after.attachmentSides).toEqual([expect.objectContaining({ side: "right" })]);
+  expect(after.topology.wires).toEqual(expect.arrayContaining([
+    expect.objectContaining({ from: "J1:b", to: "R2:a" }),
+    expect.objectContaining({ from: "R2:b", to: "L1:b" }),
+  ]));
+  await expect(page.locator("[data-topology-slot-insert], [data-topology-side], [data-topology-target]")).toHaveCount(0);
 
   await page.locator("[data-topology-undo]").press("Enter");
   await expect(page.locator(components)).toHaveCount(count);
@@ -145,10 +147,9 @@ test("E3 from the free editor supports keyboard insertion, geometric side and JS
 test("explicit cross insertion survives preset switching and preserves prior wires", async ({ page }, testInfo) => {
   await page.goto(topologyRoute("ru"));
   const before = JSON.parse(await snapshotDocument(page, testInfo, "cross-before"));
-  await page.locator('[data-pick-terminal="J1:b"]').press("Enter");
-  await page.locator('[data-pick-terminal="TL2:b"]').press("Enter");
   await page.locator("[data-topology-part]").selectOption("c");
-  await page.locator("[data-topology-insert]").click();
+  await page.locator('[data-topology-point-terminal="J1:b"]').press("Enter");
+  await page.locator('[data-topology-point-terminal="TL2:b"]').press("Enter");
   await expect(page.locator(components)).toHaveCount(before.topology.components.length + 1);
   const after = await snapshotDocument(page, testInfo, "cross-after");
   expect(JSON.parse(after).topology.wires).toEqual(expect.arrayContaining(before.topology.wires));
@@ -240,23 +241,57 @@ test.describe("touch viewport", () => {
       await gesture.detach();
     }
     expect(await snapshotDocument(page, testInfo, "mobile-after-zoom")).toBe(before);
-    // A routed wire can have an empty bounding-box centre. Tap its actual stroke.
-    await page.locator("[data-pick-wire]").first().scrollIntoViewIfNeeded();
-    const wirePoint = await page.locator("[data-pick-wire]").evaluateAll(elements => {
-      for (const element of elements) {
-        const wire = element as SVGPolylineElement;
-        const transform = wire.getScreenCTM();
-        if (!transform) continue;
-        for (const fraction of [.5, .25, .75, .1, .9]) {
-          const point = wire.getPointAtLength(wire.getTotalLength() * fraction).matrixTransform(transform);
-          if (document.elementFromPoint(point.x, point.y) === wire) return { x: point.x, y: point.y };
-        }
-      }
-      throw Error("No visible wire stroke after pan");
-    });
-    await page.touchscreen.tap(wirePoint.x, wirePoint.y);
-    await page.locator("[data-topology-slot-insert]").tap();
+    await page.locator("[data-topology-part]").selectOption("c");
+    const terminal = page.locator('[data-topology-point-terminal="R01:b"]');
+    await terminal.tap();
+    await expect(terminal).toHaveAttribute("aria-pressed", "true");
+    await terminal.tap();
     await expect(page.locator(components)).toHaveCount(51);
     expect(await snapshotDocument(page, testInfo, "mobile-after-insert")).not.toBe(before);
   });
+});
+
+
+test("neutral tool connects two free terminals, while Escape cancels an unfinished pair", async ({ page }, testInfo) => {
+  await page.goto(topologyRoute("ru"));
+  await page.locator("[data-topology-preset]").selectOption("10");
+  const before = await snapshotDocument(page, testInfo, "free-before");
+  const first = page.locator('[data-topology-point-terminal="R01:a"]');
+  const second = page.locator('[data-topology-point-terminal="L10:b"]');
+  await expect(first).toBeVisible({ timeout: 2000 });
+  await expect(second).toBeVisible();
+  await first.click();
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await first.press("Escape");
+  await expect(first).toHaveAttribute("aria-pressed", "false");
+  expect(await snapshotDocument(page, testInfo, "free-canceled")).toBe(before);
+  await first.click();
+  await second.click();
+  const after = JSON.parse(await snapshotDocument(page, testInfo, "free-connected"));
+  const original = JSON.parse(before);
+  expect(after.topology.wires).toHaveLength(original.topology.wires.length + 1);
+  expect(after.topology.wires).toEqual(expect.arrayContaining([
+    ...original.topology.wires, expect.objectContaining({ from: "R01:a", to: "L10:b" }),
+  ]));
+  await page.locator("[data-topology-undo]").click();
+  expect(await snapshotDocument(page, testInfo, "free-undo")).toBe(before);
+});
+
+test("JSON import is one undo step and a malformed file leaves the current preset and redo intact", async ({ page }, testInfo) => {
+  await page.goto(topologyRoute("uk"));
+  const preset = page.locator("[data-topology-preset]");
+  await preset.selectOption("10");
+  const archive = await snapshotDocument(page, testInfo, "import-archive");
+  await preset.selectOption("1");
+  const before = await snapshotDocument(page, testInfo, "before-import");
+  const file = page.locator("[data-topology-import]");
+  await file.setInputFiles({ name: "circuit.json", mimeType: "application/json", buffer: Buffer.from(archive) });
+  await expect(page.locator(components)).toHaveCount(10);
+  await page.locator("[data-topology-undo]").click();
+  expect(await snapshotDocument(page, testInfo, "undo-import")).toBe(before);
+  await file.setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from("{") });
+  await expect(page.locator(".topology-notice[role=alert]")).toBeVisible();
+  expect(await snapshotDocument(page, testInfo, "after-invalid-import")).toBe(before);
+  await page.locator("[data-topology-redo]").click();
+  expect(await snapshotDocument(page, testInfo, "after-import-redo")).toBe(archive);
 });

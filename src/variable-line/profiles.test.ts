@@ -1,3 +1,4 @@
+import { diagnosticOf } from "../circuit/diagnostic";
 import { expect, it } from "vitest";
 import { defaultCoaxProfile, defaultIndependentProfile, defaultVariableLineInput, prepareVariableLine } from "./profiles";
 
@@ -39,4 +40,14 @@ it("rejects profile extrema, superluminal bounds, subresolution and excess work 
   expect(() => prepareVariableLine({ ...input, sourceOhms: 0 })).toThrow("boundary-range");
   expect(() => prepareVariableLine({ ...input, cells: 512, durationTransitTimes: 8, profile: independent }))
     .toThrow("step-budget");
+});
+
+it("reports the actual boundary resistance and the certified side-specific limit", () => {
+  let diagnostic: ReturnType<typeof diagnosticOf>;
+  try { prepareVariableLine({ ...defaultVariableLineInput(), sourceOhms: 300 }); }
+  catch (error) { diagnostic = diagnosticOf(error); }
+  expect(diagnostic).toMatchObject({
+    code: "boundary-range", scope: "variable-line", category: "parameter", phase: "editing",
+    measured: 300, expected: 200, unit: "\u03a9",
+  });
 });

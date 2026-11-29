@@ -1,6 +1,6 @@
 import { layoutTopology, type Point, type TopologyLayout } from "../circuit/topology-layout";
 import type { TopologyLabDocument } from "../circuit/topology-session";
-import { netlist, type CircuitComponent, type CircuitTopology } from "../circuit/topology";
+import { netlist, removeDevicePreservingNets, type CircuitComponent, type CircuitTopology } from "../circuit/topology";
 import type { SchematicGeometry } from "../circuit/schematic-geometry";
 
 type Rotation = 0 | 90 | -90 | 180;
@@ -112,6 +112,92 @@ function loopLayout({ topology }: TopologyLabDocument): LineLayout | undefined {
     components: placements, junctions: [], wires, endpoints, anchors, rotations };
 }
 
+/** Give a four-terminal cascade a shared pair of rails across a series/parallel output load. */
+function parallelPhysicalLoadLayout(document: TopologyLabDocument): LineLayout | undefined {
+  const { topology } = document;
+  const lines = topology.components.filter(part => part.kind === "line");
+  if (!lines.length || lines.some(part => part.terminals.length !== 4) || topology.junctions.length) return;
+  const loadKinds = new Set(["r", "l", "c", "diode", "switch"]);
+  const devices = topology.components.filter(part => loadKinds.has(part.kind));
+  const membership = new Map(netlist(topology).flatMap((net, index) => net.map(id => [id, index] as const)));
+  const terminalNet = (part: CircuitComponent, index: number) => membership.get(part.terminals[index]);
+  const branchesFrom = (signal: number, reference: number) => {
+    const starts = devices.filter(part => part.terminals.some(id => membership.get(id) === signal));
+    if (starts.length < 2) return;
+    const used = new Set<CircuitComponent>();
+    const paths = [];
+    for (const first of starts) {
+      let part = first, net = signal;
+      const path = [];
+      for (;;) {
+        if (used.has(part)) return;
+        used.add(part);
+        const reversed = terminalNet(part, 1) === net;
+        path.push({ part, reversed });
+        net = terminalNet(part, reversed ? 0 : 1)!;
+        if (net === reference) break;
+        if (net === signal) return;
+        const next = devices.filter(candidate => candidate !== part && candidate.terminals.some(id => membership.get(id) === net));
+        if (next.length !== 1) return;
+        part = next[0];
+      }
+      paths.push(path);
+    }
+    const firstDirect = paths.findIndex(path => path.length === 1);
+    if (firstDirect < 0) return;
+    const [direct] = paths.splice(firstDirect, 1);
+    return { direct: direct[0], paths };
+  };
+
+  for (const line of lines) for (const index of [1, 0]) {
+    const signal = terminalNet(line, index)!;
+    const reference = terminalNet(line, index + 2)!;
+    if (signal === reference) continue;
+    const loads = branchesFrom(signal, reference);
+    if (!loads) continue;
+    const remaining = loads.paths.flat().reduce((graph, { part }) => removeDevicePreservingNets(graph, part.id), topology);
+    const base = loopLayout({ ...document, topology: remaining });
+    if (!base || base.appendEndpoint !== line.terminals[index]) continue;
+    const rotations = new Map(base.rotations);
+    const endpoints = new Map(base.endpoints);
+    const components = [...base.components];
+    const { part: direct, reversed } = loads.direct;
+    const firstPosition = components.findIndex(item => item.id === direct.id);
+    const startX = components[firstPosition].x;
+    function vertical(part: CircuitComponent, reverse: boolean, x: number) {
+      const y = upper + terminalOffset;
+      rotations.set(part.id, reverse ? -90 : 90);
+      endpoints.set(part.terminals[reverse ? 1 : 0], { x, y: upper });
+      endpoints.set(part.terminals[reverse ? 0 : 1], { x, y: y + terminalOffset });
+      return { id: part.id, x, y };
+    }
+    components[firstPosition] = vertical(direct, reversed, startX);
+    let x = startX;
+    for (const path of loads.paths) for (const [partIndex, entry] of path.entries()) {
+      x += 146;
+      const { part, reversed } = entry;
+      if (partIndex + 1 === path.length) {
+        components.push(vertical(part, reversed, x));
+      } else {
+        rotations.set(part.id, reversed ? 180 : 0);
+        endpoints.set(part.terminals[reversed ? 1 : 0], { x: x - terminalOffset, y: upper });
+        endpoints.set(part.terminals[reversed ? 0 : 1], { x: x + terminalOffset, y: upper });
+        components.push({ id: part.id, x, y: upper });
+      }
+    }
+    if (topology.wires.some(wire => !endpoints.has(wire.from) || !endpoints.has(wire.to))) continue;
+    const wires = topology.wires.map(wire => {
+      const a = endpoints.get(wire.from)!, b = endpoints.get(wire.to)!;
+      const lane = membership.get(wire.from) === reference ? lower : undefined;
+      const points = lane === undefined
+        ? a.x === b.x || a.y === b.y ? [a, b] : [a, { x: b.x, y: a.y }, b]
+        : [a, { x: a.x, y: lane }, { x: b.x, y: lane }, b];
+      return { id: wire.id, points: points.filter((point, pointIndex) => pointIndex === 0 || !samePoint(point, points[pointIndex - 1])) };
+    });
+    return { ...base, width: x + 69, components, endpoints, wires, rotations };
+  }
+}
+
 /** Walk the electrical chain from a to b. Each real wire keeps its insertion target. */
 function seriesPortLayout({ topology }: TopologyLabDocument, port: CircuitComponent): LineLayout | undefined {
   type Edge = { id: string; end: string; device: boolean };
@@ -194,6 +280,8 @@ export function layoutLineExperiment(document: TopologyLabDocument): LineLayout 
   }
   const loop = loopLayout(document);
   if (loop) return loop;
+  const withParallelLoad = parallelPhysicalLoadLayout(document);
+  if (withParallelLoad) return withParallelLoad;
   const port = document.topology.components.find(part => part.kind === "port");
   const chain = port && document.topology.components.every(part => part.terminals.length === 2) && seriesPortLayout(document, port);
   if (chain) return chain;
@@ -215,6 +303,23 @@ export function captureLineGeometry(topology: CircuitTopology, diagram: LineLayo
     return [wire.id, points.slice(1, -1)];
   }));
   return { pins, bends, returnY: diagram.returnY };
+}
+
+export function lineLabelPosition(diagram: LineLayout, center: Point, vertical: boolean, name: string) {
+  const options = vertical
+    ? [{ x: 31, y: 5, anchor: "start" }, { x: -31, y: 5, anchor: "end" }] as const
+    : [{ x: 0, y: -21, anchor: "middle" }, { x: 0, y: 36, anchor: "middle" }] as const;
+  const width = name.length * 8;
+  return options.find(({ x, y, anchor }) => {
+    const start = center.x + x - (anchor === "middle" ? width / 2 : anchor === "end" ? width : 0);
+    const top = center.y + y - 13;
+    const bottom = center.y + y + 3;
+    return !diagram.wires.some(({ points }) => points.slice(1).some((last, index) => {
+      const first = points[index];
+      return Math.min(first.x, last.x) <= start + width && Math.max(first.x, last.x) >= start
+        && Math.min(first.y, last.y) <= bottom && Math.max(first.y, last.y) >= top;
+    }));
+  }) ?? options[0];
 }
 
 export function wireTarget(points: readonly Point[]): Point {

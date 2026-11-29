@@ -183,7 +183,7 @@ describe("steady experiment topology", () => {
     expect(solved.sample("TL1", 0).impedanceOhm).toBeNull();
     near(solved.sample("TL1", 50).voltage.total, 0, 0);
     near(solved.sample("TL1", 50).impedanceOhm, 0, 0);
-    expect(() => solveSteadyExperiment(lineCircuit(emf, 50), settings())).toThrow("steady-singular");
+    expect(() => solveSteadyExperiment(lineCircuit(emf, 50), settings())).toThrow("steady-harmonic-conflict");
   });
 
   it("preserves independent RLGC for a cascade, including very long attenuating sections", () => {

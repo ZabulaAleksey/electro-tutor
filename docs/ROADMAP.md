@@ -1,5 +1,9 @@
 # Дорожная карта Electro Tutor
 
+## Графовое редактирование и расчёт схем · ET-CG
+
+[Контракт и зависимости](../specs/features/circuit-point-editing.spec.md) и [состояние исполнения](STAGES.md#et-cg-01--графовое-редактирование-и-расчёт-схем).
+
 ## Исправления электротехнических лабораторий · ET-LABC
 
 [Контракт](../specs/features/laboratory-corrections.spec.md) и [ход исполнения](STAGES.md#et-labc-master--исправления-электротехнических-лабораторий).

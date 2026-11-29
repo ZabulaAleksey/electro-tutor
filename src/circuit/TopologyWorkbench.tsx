@@ -1,11 +1,14 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CapacitorGlyph, InductorGlyph, ResistorGlyph, TextbookSourceGlyph } from "../engineering/symbols";
 import type { Language } from "../types";
+import { maxCircuitFileBytes } from "./document";
 import { parts } from "./drawing";
-import { layoutTopology } from "./topology-layout";
+import { layoutTopology, type Point } from "./topology-layout";
+import { reducedComponentIds } from "./topology-edit-reduction";
+import { visibleJunctionIds } from "./topology-junctions";
+import { listTopologyConnectionPoints, type TopologyConnectionPoint } from "./topology-point-connection";
 import { TopologySession } from "./topology-session";
-import { listTopologySlots, type TopologySide, type TopologySlot } from "./topology-slots";
-import { netlist, type CircuitComponent } from "./topology";
+import type { CircuitComponent } from "./topology";
 import { useTopologyViewport } from "./use-topology-viewport";
 import "./topology-workbench.css";
 
@@ -13,9 +16,7 @@ const productParts = ["r", "l", "c", "voltage", "current", "switch-open", "switc
 type ProductPart = typeof productParts[number];
 const presets = ["e3", "1", "10", "50", "200"] as const;
 type Preset = typeof presets[number];
-type Mode = TopologySlot["kind"];
-type PickedSlot = Exclude<TopologySlot, { kind: "cross" }>;
-const pageSize = 24;
+const editableParts = productParts.filter(part => part !== "line");
 
 const copy = {
   ru: {
@@ -25,13 +26,13 @@ const copy = {
     board: "Схема", boardControls: "Масштаб схемы", boardPan: "Поле схемы, прокрутка стрелками",
     boardHelp: "Перемещайте поле касанием или прокруткой. Для масштаба используйте кнопки, Ctrl и колесо или жест двумя пальцами.",
     zoomIn: "Увеличить", zoomOut: "Уменьшить", zoomReset: "Сбросить масштаб",
-    insertTitle: "Вставка элемента", part: "Элемент", method: "Способ подключения",
-    methods: { parallel: "Параллельно", series: "Последовательно", cross: "Поперёк" },
-    context: "Элемент в группе", target: "Группа", wire: "Провод", side: "Сторона ветви",
-    left: "Левая", right: "Правая", from: "От вывода", to: "К выводу",
-    empty: "Нет доступных соединений", previous: "Предыдущие группы", next: "Следующие группы",
-    insert: "Вставить", insertHere: "Вставить в выбранное соединение", undo: "Отменить", redo: "Повторить", export: "Экспорт JSON",
-    added: "Добавлен элемент", failed: "Вставка отклонена. Проверьте выбранное соединение и предел схемы.",
+    insertTitle: "Соединение", part: "Элемент", wire: "Провод", terminal: "Вывод", junction: "Узел",
+    points: "Показать точки", firstPoint: "Выберите первую точку на схеме.", nextPoint: "Выберите вторую точку.",
+    cancel: "Отмена", undo: "Отменить", redo: "Повторить", export: "Экспорт JSON", import: "Импорт JSON",
+    remove: "Удалить", connected: "Соединение добавлено.", failed: "Изменение отклонено. Проверьте данные схемы.",
+    selectTerminal: "Для последовательной вставки выберите вывод элемента.",
+    freePoint: "У этого вывода уже есть обрыв. Выберите второй конец.",
+    sameNet: "Точки принадлежат одному электрическому узлу. Выберите другой узел.",
     labels: { r: "Резистор", l: "Катушка", c: "Конденсатор", voltage: "Источник ЭДС",
       current: "Источник тока", "switch-open": "Замыкающий ключ", "switch-closed": "Размыкающий ключ", line: "Длинная линия" },
     open: "НО", closed: "НЗ",
@@ -43,13 +44,13 @@ const copy = {
     board: "Схема", boardControls: "Масштаб схеми", boardPan: "Поле схеми, прокручування стрілками",
     boardHelp: "Переміщуйте поле дотиком або прокручуванням. Для масштабу використовуйте кнопки, Ctrl і колесо або жест двома пальцями.",
     zoomIn: "Збільшити", zoomOut: "Зменшити", zoomReset: "Скинути масштаб",
-    insertTitle: "Вставлення елемента", part: "Елемент", method: "Спосіб підключення",
-    methods: { parallel: "Паралельно", series: "Послідовно", cross: "Поперек" },
-    context: "Елемент у групі", target: "Група", wire: "Провід", side: "Бік гілки",
-    left: "Лівий", right: "Правий", from: "Від виводу", to: "До виводу",
-    empty: "Немає доступних з’єднань", previous: "Попередні групи", next: "Наступні групи",
-    insert: "Вставити", insertHere: "Вставити у вибране з’єднання", undo: "Скасувати", redo: "Повторити", export: "Експорт JSON",
-    added: "Додано елемент", failed: "Вставлення відхилено. Перевірте вибране з’єднання та межу схеми.",
+    insertTitle: "З’єднання", part: "Елемент", wire: "Провід", terminal: "Вивід", junction: "Вузол",
+    points: "Показати точки", firstPoint: "Виберіть першу точку на схемі.", nextPoint: "Виберіть другу точку.",
+    cancel: "Скасувати", undo: "Скасувати", redo: "Повторити", export: "Експорт JSON", import: "Імпорт JSON",
+    remove: "Видалити", connected: "З’єднання додано.", failed: "Зміну відхилено. Перевірте дані схеми.",
+    selectTerminal: "Для послідовного вставлення виберіть вивід елемента.",
+    freePoint: "Цей вивід уже розімкнено. Виберіть другий кінець.",
+    sameNet: "Точки належать одному електричному вузлу. Виберіть інший вузол.",
     labels: { r: "Резистор", l: "Котушка", c: "Конденсатор", voltage: "Джерело ЕРС",
       current: "Джерело струму", "switch-open": "Замикаючий ключ", "switch-closed": "Розмикаючий ключ", line: "Довга лінія" },
     open: "НР", closed: "НЗ",
@@ -87,6 +88,8 @@ function nextComponent(session: TopologySession, part: ProductPart) {
   const used = new Set([
     ...graph.components.flatMap(({ id, terminals }) => [id, ...terminals]),
     ...graph.junctions, ...graph.wires.map(({ id }) => id),
+    ...(session.document.brokenWires ?? []).map(({ id }) => id),
+    ...reducedComponentIds(session.document.equivalents ?? []),
   ]);
   const prefix = prefixes[part];
   let index = 1;
@@ -149,132 +152,156 @@ function exportDocument(session: TopologySession) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** The handle is on the longest straight section of a routed conductor. */
+function wireMidpoint(points: readonly Point[]): Point {
+  let best = points[0], longest = 0;
+  for (const [index, end] of points.slice(1).entries()) {
+    const start = points[index];
+    const length = Math.abs(end.x - start.x) + Math.abs(end.y - start.y);
+    if (length <= longest) continue;
+    best = { x: (end.x + start.x) / 2, y: (end.y + start.y) / 2 };
+    longest = length;
+  }
+  return best;
+}
+
 export default function TopologyWorkbench({ language, referenceJson }: { language: Language; referenceJson: string }) {
   const t = copy[language];
   const [ready, setReady] = useState(false);
   const [preset, setPreset] = useState<Preset>("e3");
   const [sessions] = useState(() => new Map<Preset, TopologySession>([["e3", new TopologySession(referenceJson)]]));
   const [revision, refresh] = useState(0);
-  const [mode, setMode] = useState<Mode>("parallel");
-  const [part, setPart] = useState<ProductPart>("r");
-  const [side, setSide] = useState<TopologySide>("left");
-  const [context, setContext] = useState("");
-  const [target, setTarget] = useState("");
-  const [page, setPage] = useState(0);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [part, setPart] = useState<ProductPart | "">("");
+  const [showPoints, setShowPoints] = useState(false);
+  const [first, setFirst] = useState("");
+  const [selectedDevice, setSelectedDevice] = useState("");
   const [notice, setNotice] = useState<{ kind: "error" | "success"; message: string }>();
   const id = useId();
+  const file = useRef<HTMLInputElement>(null);
+  const importGeneration = useRef(0);
   useEffect(() => { setReady(true); }, []);
   const { viewportRef, zoom, zoomIn, zoomOut, resetZoom, viewportEvents } = useTopologyViewport();
   const session = sessions.get(preset)!;
   const circuit = session.document;
   const graph = circuit.topology;
   const layout = useMemo(() => layoutTopology(circuit), [circuit]);
-  const slots = useMemo(() => listTopologySlots(graph, circuit.observedEndpoints), [graph, circuit.observedEndpoints]);
-  const junctions = useMemo(() => {
-    const degree = new Map<string, number>();
-    for (const { from, to } of graph.wires) {
-      degree.set(from, (degree.get(from) ?? 0) + 1);
-      degree.set(to, (degree.get(to) ?? 0) + 1);
-    }
-    const terminalJoins = graph.components.flatMap(({ terminals }) => terminals.flatMap((id) => {
-      const point = layout.endpoints.get(id);
-      return point && (degree.get(id) ?? 0) > 1 ? [{ id, ...point }] : [];
-    }));
-    return [...layout.junctions, ...terminalJoins];
-  }, [graph, layout]);
-  const devices = useMemo(() => new Map(graph.components.map((component) => [component.id, component])), [graph]);
-  const wires = useMemo(() => new Map(graph.wires.map((wire) => [wire.id, wire])), [graph]);
-  const nodes = useMemo(() => new Map(netlist(graph).flatMap((net, index) => net.map((key) => [key, index] as const))), [graph]);
-  const endpoints = [...nodes.keys()].sort();
-  const actualContext = devices.has(context) ? context : graph.components[0]?.id ?? "";
-  const actualFrom = nodes.has(from) ? from : endpoints[0] ?? "";
-  const ends = endpoints.filter((endpoint) => nodes.get(endpoint) !== nodes.get(actualFrom));
-  const choices = useMemo(() => slots.filter((slot): slot is PickedSlot =>
-    mode === "series" && slot.kind === "series"
-      || mode === "parallel" && slot.kind === "parallel" && slot.side === side && slot.componentIds.includes(actualContext)),
-  [slots, mode, side, actualContext]);
-  const pageCount = Math.max(1, Math.ceil(choices.length / pageSize));
-  const actualPage = Math.min(page, pageCount - 1);
-  const visibleChoices = choices.slice(actualPage * pageSize, (actualPage + 1) * pageSize);
-  const targetId = (slot: PickedSlot) => slot.kind === "series" ? slot.wireId : slot.id;
-  const selected = mode === "cross"
-    ? from && to && nodes.get(from) !== nodes.get(to) ? session.crossSlot(from, to) : undefined
-    : visibleChoices.find((slot) => targetId(slot) === target) ?? visibleChoices[0];
-  const boundary = new Set(selected?.boundaries);
-  const highlighted = new Set(selected?.kind === "parallel" ? selected.componentIds : []);
-  const anchorOwner = selected?.kind === "parallel" ? actualContext
-    : selected?.boundaries.map((endpoint) => layout.anchors.has(endpoint) ? endpoint
-      : graph.components.find(({ terminals }) => terminals.includes(endpoint))?.id).find(Boolean);
-  const markerSide = selected?.kind === "parallel" ? selected.side : "left";
-  const marker = anchorOwner ? layout.anchors.get(anchorOwner)?.[markerSide] : undefined;
+  const visibleJunctions = useMemo(() => visibleJunctionIds(graph), [graph]);
+  const devices = useMemo(() => new Map(graph.components.map(component => [component.id, component])), [graph]);
+  const selected = devices.get(selectedDevice);
+  const points = useMemo(() => listTopologyConnectionPoints(graph), [graph]);
+  const selectedPoint = points.find(point => point.id === first);
+  const editing = showPoints || !!part || !!selectedPoint;
   const sheetWidth = layout.width * zoom;
   const sheetHeight = layout.height * zoom;
+  const markerLayout = useMemo(() => {
+    const occupied = new Set(graph.wires.flatMap(({ from, to }) => [from, to]));
+    const terminalPositions = new Map(graph.components.flatMap(item => item.terminals.map((id, index) => {
+      const { x, y } = layout.endpoints.get(id)!;
+      return [id, { x: x + (index % 2 ? 8 : -8), y }] as const;
+    })));
+    const paths = new Map(layout.wires.map(({ id, points }) => [id, points]));
+    const placed: { descriptor: TopologyConnectionPoint; point: Point; label: string }[] = [];
+    for (const descriptor of points) {
+      const { target } = descriptor;
+      if (target.kind === "terminal") {
+        if (!editing && occupied.has(target.terminalId)) continue;
+        placed.push({ descriptor, point: terminalPositions.get(target.terminalId)!, label: t.terminal + " " + target.terminalId });
+      } else if (target.kind === "junction") {
+        if (!editing && !visibleJunctions.has(target.junctionId) && occupied.has(target.junctionId)) continue;
+        placed.push({ descriptor, point: layout.endpoints.get(target.junctionId)!, label: t.junction + " " + target.junctionId });
+      }
+    }
+    if (editing) for (const descriptor of points) {
+      if (descriptor.target.kind !== "wire") continue;
+      const { wireId } = descriptor.target;
+      const point = wireMidpoint(paths.get(wireId)!);
+      const pitch = 44 / .75;
+      if (placed.some(({ point: other }) => Math.abs(other.x - point.x) < pitch && Math.abs(other.y - point.y) < pitch)) continue;
+      placed.push({ descriptor, point, label: t.wire + " " + wireId });
+    }
+    return placed;
+  }, [editing, graph, layout, points, t, visibleJunctions]);
 
   function resetChoice() {
-    setTarget("");
-    setPage(0);
-  }
-
-  function chooseWire(wireId: string) {
-    const serial = slots.filter(slot => slot.kind === "series");
-    setMode("series");
-    setPage(Math.max(0, Math.floor(serial.findIndex(slot => slot.wireId === wireId) / pageSize)));
-    setTarget(wireId);
-  }
-
-  function chooseTerminal(endpoint: string) {
-    if (mode !== "cross" || !from || to || nodes.get(endpoint) === nodes.get(from)) {
-      setFrom(endpoint);
-      setTo("");
-    } else {
-      setTo(endpoint);
-    }
-    setMode("cross");
-    resetChoice();
-  }
-
-  function drawingTarget(label: string, choose: () => void) {
-    return { role: "button", tabIndex: 0, "aria-label": label, onClick: choose,
-      onKeyDown: (event: React.KeyboardEvent<SVGElement>) => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); }
-      } };
-  }
-
-  function changePreset(next: Preset) {
-    if (!sessions.has(next)) sessions.set(next, new TopologySession(example(Number(next))));
-    setPreset(next);
-    setMode("parallel");
-    setContext("");
-    setFrom("");
-    setTo("");
-    resetChoice();
-    resetZoom();
+    setFirst("");
+    setSelectedDevice("");
     setNotice(undefined);
   }
 
-  function insert() {
+  function changePreset(next: Preset) {
+    importGeneration.current++;
+    if (!sessions.has(next)) sessions.set(next, new TopologySession(example(Number(next))));
+    setPreset(next);
+    setPart("");
+    setShowPoints(false);
+    resetChoice();
+    resetZoom();
+  }
+
+  function choosePoint(point: TopologyConnectionPoint) {
+    setSelectedDevice("");
+    setNotice(undefined);
+    if (!selectedPoint) {
+      setFirst(point.id);
+      return;
+    }
+    setFirst("");
+    try {
+      const before = session.document;
+      session.apply({ type: "connect-points", first: selectedPoint.target, second: point.target,
+        component: part ? nextComponent(session, part) : undefined });
+      if (session.document === before) return;
+      refresh(value => value + 1);
+      setNotice({ kind: "success", message: t.connected });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const messages: Record<string, string> = {
+        "select-component-terminal": t.selectTerminal, "free-terminal-select-second": t.freePoint, "same-net-branch": t.sameNet,
+      };
+      setNotice({ kind: "error", message: messages[code] ?? t.failed });
+    }
+  }
+
+  function removeSelected() {
     if (!selected) return;
     try {
-      const component = nextComponent(session, part);
-      session.apply({ type: "insert", slot: selected, component });
-      refresh((value) => value + 1);
+      session.apply({ type: "remove", mode: "open", componentId: selected.id });
+      refresh(value => value + 1);
       resetChoice();
-      setNotice({ kind: "success", message: t.added + " " + component.id });
     } catch {
       setNotice({ kind: "error", message: t.failed });
     }
   }
 
+  async function upload(value: File) {
+    const generation = ++importGeneration.current;
+    const before = session.document;
+    try {
+      if (value.size > maxCircuitFileBytes) throw Error("file-limit");
+      const text = await value.text();
+      if (generation !== importGeneration.current || session.document !== before) return;
+      if (session.import(text)) refresh(current => current + 1);
+      resetChoice();
+    } catch {
+      if (generation === importGeneration.current && session.document === before) setNotice({ kind: "error", message: t.failed });
+    }
+  }
+
   function restore(direction: "undo" | "redo") {
+    importGeneration.current++;
     if (!session[direction]()) return;
     refresh((value) => value + 1);
     resetChoice();
-    setNotice(undefined);
   }
 
-  return <section className="topology-workbench" data-topology-workbench data-topology-revision={revision}>
+  return <section className="topology-workbench" data-topology-workbench data-topology-revision={revision}
+    onKeyDown={event => {
+      if (event.key === "Escape") { resetChoice(); return; }
+      if (event.key === "Delete" && selected && event.target instanceof Element && !event.target.closest("select")) {
+        event.preventDefault();
+        removeSelected();
+      }
+    }}>
     <header className="topology-heading">
       <label className="topology-field topology-preset">{t.example}
         <select data-topology-preset data-topology-hit disabled={!ready} value={preset}
@@ -301,51 +328,51 @@ export default function TopologyWorkbench({ language, referenceJson }: { languag
           <div className="topology-sheet" style={{ width: sheetWidth, height: sheetHeight }}>
             <svg data-topology-svg role="group" aria-label={t.board}
               width={sheetWidth} height={sheetHeight} viewBox={`0 0 ${layout.width} ${layout.height}`}>
-              {layout.wires.map(({ id, points }) => {
-                const wire = wires.get(id)!;
-                const active = selected?.kind === "series" ? selected.wireId === id : boundary.has(wire.from) || boundary.has(wire.to);
-                return <g key={id}><polyline className={active ? "topology-wire topology-wire-active" : "topology-wire"}
-                  data-topology-wire={id} points={points.map(({ x, y }) => `${x},${y}`).join(" ")} />
-                  <polyline data-pick-wire={id} {...drawingTarget(t.wire + " " + id, () => chooseWire(id))}
-                    fill="none" stroke="transparent" strokeWidth={14} pointerEvents="stroke"
-                    points={points.map(({ x, y }) => `${x},${y}`).join(" ")} /></g>;
-              })}
+              {layout.wires.map(({ id, points }) => (
+                <polyline key={id} className="topology-wire" data-topology-wire={id}
+                  points={points.map(({ x, y }) => `${x},${y}`).join(" ")} />
+              ))}
               {layout.components.map(({ id, x, y }) => {
                 const component = devices.get(id)!;
                 const kind = partKind(component);
                 const nominal = valueText(component, language);
-                return <g key={id} {...drawingTarget(t.context + " " + id, () => {
-                  setMode("parallel"); setContext(id); resetChoice();
-                })} data-topology-component={id} data-topology-kind={kind}
-                  data-topology-highlighted={highlighted.has(id) || undefined} transform={`translate(${x} ${y})`}>
+                const highlighted = selectedDevice === id;
+                function chooseDevice() {
+                  setSelectedDevice(highlighted ? "" : id);
+                  setFirst("");
+                  setNotice(undefined);
+                }
+                return <g key={id} role="button" tabIndex={ready ? 0 : -1} aria-label={id + " " + (t.labels[kind as ProductPart] ?? component.kind)}
+                  aria-pressed={highlighted} onClick={chooseDevice} onKeyDown={event => {
+                    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); chooseDevice(); }
+                  }} data-topology-component={id} data-topology-kind={kind}
+                  data-topology-highlighted={highlighted || undefined} transform={`translate(${x} ${y})`}>
                   <title>{id + " · " + (t.labels[kind as ProductPart] ?? component.kind) + (nominal ? " · " + nominal : "")}</title>
-                  {highlighted.has(id) && <rect className="topology-glyph-highlight" x={-58} y={-37} width={116} height={75} rx={9} />}
+                  {highlighted && <rect className="topology-glyph-highlight" x={-58} y={-37} width={116} height={75} rx={9} />}
                   <Glyph component={component} />
                   <text className="topology-component-name" x={0} y={-26}>{compact(id, 12)}</text>
                   {nominal && <text className="topology-component-value" x={0} y={37}>{compact(nominal, 15)}</text>}
                 </g>;
               })}
-              {junctions.map(({ id, x, y }) =>
-                <circle key={id} data-topology-junction={id} className="topology-junction" cx={x} cy={y} r={4}>
-                  <title>{id}</title>
-                </circle>
-              )}
-              {Array.from(layout.endpoints, ([endpoint, point]) =>
-                <circle key={endpoint} cx={point.x} cy={point.y} r={6} fill="var(--white)" stroke="currentColor"
-                  data-pick-terminal={endpoint} {...drawingTarget(t.from + " " + endpoint, () => chooseTerminal(endpoint))} />)}
-              {selected?.boundaries.map((endpoint) => {
-                const position = layout.endpoints.get(endpoint);
-                return position && <circle key={endpoint} data-topology-boundary={endpoint} className="topology-boundary" pointerEvents="none"
-                  cx={position.x} cy={position.y} r={7} />;
+              {[...visibleJunctions].map(junctionId => {
+                const { x, y } = layout.endpoints.get(junctionId)!;
+                return <circle key={junctionId} data-topology-junction={junctionId} className="topology-junction" cx={x} cy={y} r={4}>
+                  <title>{junctionId}</title>
+                </circle>;
               })}
-              {marker && <g data-topology-slot-marker={selected?.kind === "parallel" ? markerSide : selected?.kind} transform={`translate(${marker.x} ${marker.y})`}>
-                <circle r={8} className="topology-marker" />
-                <path className="topology-marker-plus" d="M-4 0H4M0 -4V4" />
-              </g>}
             </svg>
-            {marker && <button className="topology-slot-action" type="button" data-topology-slot-insert data-topology-hit
-              style={{ left: marker.x * zoom, top: marker.y * zoom }} aria-label={t.insertHere}
-              onClick={insert}>+</button>}
+            {markerLayout.map(({ descriptor, point, label }) => {
+              const { id, netId, target } = descriptor;
+              const chosen = id === first;
+              const available = !selectedPoint || chosen || netId !== selectedPoint.netId;
+              return <button key={id} type="button" className="topology-point" data-topology-hit data-topology-point={id}
+                data-topology-point-terminal={target.kind === "terminal" ? target.terminalId : undefined}
+                data-topology-point-available={available || undefined} disabled={!ready}
+                aria-pressed={chosen} aria-label={label} title={label}
+                style={{ left: point.x * zoom, top: point.y * zoom }} onClick={() => choosePoint(descriptor)}>
+                <span data-topology-point-dot aria-hidden="true" />
+              </button>;
+            })}
           </div>
         </div>
         <div className="topology-board-footer">
@@ -357,74 +384,32 @@ export default function TopologyWorkbench({ language, referenceJson }: { languag
       <section className="topology-insertion" aria-label={t.insertTitle}>
         <h2>{t.insertTitle}</h2>
         <label className="topology-field">{t.part}
-          <select data-topology-part data-topology-hit value={part} onChange={(event) => setPart(event.target.value as ProductPart)}>
-            {productParts.map((value) => <option key={value} value={value}>{t.labels[value]}</option>)}
+          <select data-topology-part data-topology-hit disabled={!ready} value={part} onChange={event => {
+            setPart(event.target.value as ProductPart | "");
+            resetChoice();
+          }}>
+            <option value="">{t.wire}</option>
+            {editableParts.map(value => <option key={value} value={value}>{t.labels[value]}</option>)}
           </select>
         </label>
-        {mode === "parallel" && <>
-          <label className="topology-field">{t.context}
-            <select data-topology-context data-topology-hit value={actualContext} onChange={(event) => {
-              setContext(event.target.value);
-              resetChoice();
-            }}>
-              {graph.components.map((component) => <option key={component.id}>{component.id}</option>)}
-            </select>
-          </label>
-          <label className="topology-field">{t.side}
-            <select data-topology-side data-topology-hit value={side} onChange={(event) => {
-              setSide(event.target.value as TopologySide);
-              resetChoice();
-            }}>
-              <option value="left">{t.left}</option><option value="right">{t.right}</option>
-            </select>
-          </label>
-        </>}
-        {mode === "cross" ? <>
-          <label className="topology-field">{t.from}
-            <select data-topology-from data-topology-hit value={actualFrom} onChange={(event) => {
-              setFrom(event.target.value);
-              setTo("");
-            }}>
-              {endpoints.map((endpoint) => <option key={endpoint}>{endpoint}</option>)}
-            </select>
-          </label>
-          <label className="topology-field">{t.to}
-            <select data-topology-to data-topology-hit value={to || ""} disabled={!ends.length} onChange={(event) => setTo(event.target.value)}>
-              <option value="">{t.to}</option>
-              {ends.map((endpoint) => <option key={endpoint}>{endpoint}</option>)}
-            </select>
-          </label>
-        </> : <>
-          <label className="topology-field">{mode === "series" ? t.wire : t.target}
-            <select data-topology-target data-topology-hit
-              value={selected && selected.kind !== "cross" ? targetId(selected) : ""} disabled={!visibleChoices.length}
-              onChange={(event) => setTarget(event.target.value)}>
-              {!visibleChoices.length && <option value="">{t.empty}</option>}
-              {visibleChoices.map((slot) => <option key={slot.id} value={targetId(slot)}>
-                {slot.kind === "series"
-                  ? slot.boundaries.join(" — ")
-                  : slot.componentIds.length === 1
-                    ? slot.componentIds[0]
-                    : `${slot.boundaries[0]} → ${slot.boundaries[1]} · ${slot.componentIds.length}`}
-              </option>)}
-            </select>
-          </label>
-          {pageCount > 1 && <div className="topology-page">
-            <button type="button" data-topology-hit aria-label={t.previous} disabled={actualPage === 0} onClick={() => {
-              setPage(actualPage - 1); setTarget("");
-            }}>‹</button>
-            <span>{actualPage + 1} / {pageCount}</span>
-            <button type="button" data-topology-hit aria-label={t.next} disabled={actualPage + 1 === pageCount} onClick={() => {
-              setPage(actualPage + 1); setTarget("");
-            }}>›</button>
-          </div>}
-        </>}
-        <button className="topology-primary" type="button" data-topology-insert data-topology-hit disabled={!selected} onClick={insert}>{t.insert}</button>
+        <button type="button" data-topology-edit-points data-topology-hit disabled={!ready} aria-pressed={showPoints} onClick={() => {
+          setShowPoints(!showPoints);
+          resetChoice();
+        }}>{t.points}</button>
+        <p className="topology-notice" role="status">{selectedPoint ? t.nextPoint : t.firstPoint}</p>
+        {selectedPoint && <button type="button" data-topology-hit onClick={resetChoice}>{t.cancel}</button>}
+        {selected && selected.kind !== "port" && <button type="button" data-topology-hit onClick={removeSelected}>{t.remove} {selected.id}</button>}
         <div className="topology-history">
           <button type="button" data-topology-undo data-topology-hit disabled={!session.canUndo} onClick={() => restore("undo")}>{t.undo}</button>
           <button type="button" data-topology-redo data-topology-hit disabled={!session.canRedo} onClick={() => restore("redo")}>{t.redo}</button>
-          <button type="button" data-topology-export data-topology-hit onClick={() => exportDocument(session)}>{t.export}</button>
+          <button type="button" data-topology-export data-topology-hit disabled={!ready} onClick={() => exportDocument(session)}>{t.export}</button>
+          <button type="button" data-topology-hit disabled={!ready} onClick={() => file.current?.click()}>{t.import}</button>
         </div>
+        {ready && <input ref={file} type="file" hidden accept=".json,application/json" data-topology-import onChange={event => {
+          const value = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (value) void upload(value);
+        }} />}
         {notice && <p className="topology-notice" role={notice.kind === "error" ? "alert" : "status"}>{notice.message}</p>}
       </section>
     </div>

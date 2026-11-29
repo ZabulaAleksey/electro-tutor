@@ -1,6 +1,8 @@
 import { readInk, type Ink, type SketchKind } from "../engineering/handwriting";
 import { findLoad, validateNetwork, type Load, type Network } from "./network";
 import { contactKind, replaceLoad, type DetachedPart } from "./network-edit";
+import type { Drawing } from "../circuit/drawing";
+import { archivedSelection } from "./circuit-archive";
 
 export type InkTarget = { kind: "line" | "contact" | "detached" | "load"; id: string } | { kind: "source" };
 export type InkLink = { target: InkTarget; kind: SketchKind };
@@ -31,11 +33,21 @@ export function linkMatches(link: InkLink, model: Network, detached: DetachedPar
   return targetKind(link.target,model,detached,empty) === (link.kind === "ground" ? "wire" : link.kind);
 }
 
+export function lineInkLinkMatchesDrawing(link: InkLink, drawing: Drawing) {
+  const target = link.target;
+  const part = drawing.topology.components.find(item => target.kind === "source"
+    ? archivedSelection(drawing, item.id)?.kind === "source" : item.id === target.id);
+  if (!part) return false;
+  const kind = part.kind === "voltage" ? "source" : part.kind === "bridge" ? "wire" : part.kind;
+  return link.kind === "ground" ? target.kind === "load" && kind === "wire" : kind === link.kind;
+}
+
 export function sameInkTarget(a: InkTarget, b: InkTarget) {
   return a.kind === b.kind && (a.kind === "source" || b.kind !== "source" && a.id === b.id);
 }
 
-export function readInkDocument(rawInk: unknown, rawLinks: unknown, model: Network, detached: DetachedPart[], empty: boolean) {
+export function readInkDocument(rawInk: unknown, rawLinks: unknown, model: Network, detached: DetachedPart[], empty: boolean,
+  drawing?: Drawing) {
   const ink: Ink[] = [];
   const links: unknown[] = [];
   if (Array.isArray(rawInk)) rawInk.slice(0,20).forEach((group,index)=>{
@@ -44,10 +56,11 @@ export function readInkDocument(rawInk: unknown, rawLinks: unknown, model: Netwo
     ink.push(mark);
     links.push(Array.isArray(rawLinks) ? rawLinks[index] : null);
   });
-  return {ink,links:readInkLinks(links,ink,model,detached,empty)};
+  return {ink,links:readInkLinks(links,ink,model,detached,empty,drawing)};
 }
 
-export function readInkLinks(input: unknown, ink: Ink[], model: Network, detached: DetachedPart[], empty: boolean): (InkLink | null)[] {
+export function readInkLinks(input: unknown, ink: Ink[], model: Network, detached: DetachedPart[], empty: boolean,
+ drawing?: Drawing): (InkLink | null)[] {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
   return ink.map((_, index) => {
@@ -58,7 +71,7 @@ export function readInkLinks(input: unknown, ink: Ink[], model: Network, detache
     const target: InkTarget = kind === "source" ? {kind} : {kind,id};
     const link: InkLink = {target,kind:candidate.kind};
     const key=JSON.stringify(target);
-    if(seen.has(key)||!linkMatches(link,model,detached,empty))return null;
+    if(seen.has(key)||!(drawing?lineInkLinkMatchesDrawing(link,drawing):linkMatches(link,model,detached,empty)))return null;
     seen.add(key);
     return link;
   });

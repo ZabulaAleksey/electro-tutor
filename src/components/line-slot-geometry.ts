@@ -1,6 +1,7 @@
 import type { SchematicGeometry } from "../circuit/schematic-geometry";
 import type { Point } from "../circuit/topology-layout";
 import type { TopologySlot } from "../circuit/topology-slots";
+import type { TopologyPointConnection } from "../circuit/topology-point-connection";
 import { netlist, type CircuitComponent, type CircuitTopology, type CircuitWire } from "../circuit/topology";
 import { positiveOverlap, routeOrthogonalWire } from "../circuit/routing";
 import type { LineLayout } from "./line-experiment-layout";
@@ -132,6 +133,72 @@ function clearBranchCenter(first: Point, last: Point, axis: Axis, side: number, 
     }
   }
   return findLane(side) ?? findLane(1)!;
+}
+
+export function geometryAfterPointConnection(layout: LineLayout, before: CircuitTopology, result: TopologyPointConnection,
+  component: CircuitComponent | undefined, archived: readonly OpenWireDrawing[]): SchematicGeometry {
+  const pins = Object.fromEntries(layout.endpoints);
+  const oldWires = new Map(before.wires.map(wire => [wire.id, wire]));
+  const paths = new Map(layout.wires.map(({ id, points }) =>
+    [id, same(points[0], pins[oldWires.get(id)!.from]) ? [...points] : [...points].reverse()]));
+  for (const { wire, points } of archived) paths.set(wire.id, [...points]);
+  for (const { wireId, junctionId, newWireId } of result.taps) {
+    const path = paths.get(wireId)!;
+    let longest = -1;
+    let segment = 0;
+    for (let index = 1; index < path.length; index++) {
+      const previous = path[index - 1], next = path[index];
+      const length = Math.abs(previous.x - next.x) + Math.abs(previous.y - next.y);
+      if (length > longest) { longest = length; segment = index; }
+    }
+    const tap = midpoint(path[segment - 1], path[segment]);
+    pins[junctionId] = tap;
+    paths.set(wireId, [...path.slice(0, segment), tap]);
+    paths.set(newWireId, [tap, ...path.slice(segment)]);
+  }
+  const { topology } = result;
+  const opened = archived.filter(({ wire }) => wire.id !== result.restoredWireId);
+  if (component) {
+    const [p, q] = component.terminals;
+    const neighbours = (terminal: string) => topology.wires.flatMap(wire =>
+      wire.from === terminal ? [wire.to] : wire.to === terminal ? [wire.from] : []);
+    const from = neighbours(p), to = neighbours(q);
+    const first = pins[from[0]], last = pins[to[0]];
+    const oppositeRails = layout.returnY !== undefined &&
+      Math.min(first.y, last.y) < layout.returnY - 88 && Math.max(first.y, last.y) >= layout.returnY - 32;
+    const axis: Axis = oppositeRails || Math.abs(first.x - last.x) < Math.abs(first.y - last.y) ? "y" : "x";
+    const sign = Math.sign(last[axis] - first[axis]) || 1;
+    const centerPoint = midpoint(first, last);
+    const place = (center: Point) => {
+      pins[p] = { ...center, [axis]: center[axis] - sign * 52 };
+      pins[q] = { ...center, [axis]: center[axis] + sign * 52 };
+    };
+    place(centerPoint);
+    const inline = Math.abs(first[axis] - last[axis]) >= 116
+      && !before.components.some(part => {
+        if (part.kind === "port") return false;
+        const other = bodyBounds(pins, part);
+        const body = bodyBounds(pins, component);
+        return touches(other, { x: body.left - 4, y: body.top - 4 }, { x: body.right + 4, y: body.bottom + 4 });
+      })
+      && ![...paths.values()].some(path => path.slice(1).some((end, i) => touches(bodyBounds(pins, component), path[i], end)));
+    if (!inline) {
+      const referenceSide = layout.returnY === undefined ? 1
+        : axis === "x" && centerPoint.y < layout.returnY ? -1 : 1;
+      place(clearBranchCenter(first, last, axis, referenceSide, before, pins, paths));
+    }
+  }
+  const bends: Record<string, Point[]> = {};
+  for (const wire of [...topology.wires, ...opened.map(({ wire }) => wire)]) {
+    const a = pins[wire.from], b = pins[wire.to], path = paths.get(wire.id);
+    if (path && same(path[0], a) && same(path.at(-1)!, b)) {
+      bends[wire.id] = path.slice(1, -1);
+      continue;
+    }
+    bends[wire.id] = a.x === b.x || a.y === b.y ? [] : [{ x: b.x, y: a.y }];
+  }
+  routeConflictingWires(topology, pins, bends, oldWires, opened);
+  return { pins, bends, returnY: layout.returnY };
 }
 
 export function geometryAfterInsertion(layout: LineLayout, before: CircuitTopology, after: CircuitTopology,

@@ -1,23 +1,71 @@
+import { CircuitDiagnosticError, diagnosticOf, makeCircuitDiagnostic } from "../circuit/diagnostic";
 import { netlist, type CircuitComponent, type CircuitTopology, type ElementId } from "../circuit/topology";
 import {
   add, exactQuotient, gcd, multiply, reduce, scale, shift,
   type Fraction, type Polynomial,
 } from "./lc-polynomial";
-import { isNominal } from "./reactive-two-port";
+import { isNominal, MAX_VALUE, MIN_VALUE } from "./reactive-two-port";
 import { readExactLcNominal, type LcTicks } from "./lc-nominal";
 export type { LcTicks } from "./lc-nominal";
 
 export const MAX_LC_GRAPH_COMPONENTS = 24;
 export const MAX_LC_GRAPH_NETS = 12;
 
+export function lcNominalDiagnostic(part: CircuitComponent, value: unknown, code = "invalid-lc-value") {
+  const inductive = part.kind === "l";
+  const scale = inductive ? 1000 : 1_000_000;
+  const minimum = MIN_VALUE / scale;
+  const maximum = MAX_VALUE / scale;
+  const measured = typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  const expected = measured === undefined ? undefined : measured < minimum ? minimum : measured > maximum ? maximum : undefined;
+  return makeCircuitDiagnostic("reactive-lc", code, "parameter", "editing", {
+    elementIds: [part.id], terminalIds: [...part.terminals], measured, expected, unit: inductive ? "H" : "F",
+  });
+}
+
 export function lcNominalTicks(part: CircuitComponent): LcTicks {
-  const exact = readExactLcNominal(part);
-  if (exact) return exact;
   const { kind, parameters } = part;
   const value = kind === "l" ? parameters.henry : parameters.farad;
+  let exact: LcTicks | undefined;
+  try {
+    exact = readExactLcNominal(part);
+  } catch (error) {
+    if (error instanceof Error && error.message === "invalid-lc-exact-value") {
+      throw new CircuitDiagnosticError(lcNominalDiagnostic(part, value, error.message));
+    }
+    throw error;
+  }
+  if (exact) return exact;
   const nominal = typeof value === "number" ? value * (kind === "l" ? 1000 : 1_000_000) : undefined;
-  if (!isNominal(nominal)) throw Error("invalid-lc-value");
+  if (!isNominal(nominal)) throw new CircuitDiagnosticError(lcNominalDiagnostic(part, value));
   return { numerator: BigInt(Math.round(nominal * 1000)), denominator: 1n };
+}
+
+export function lcBranchTicks(part: CircuitComponent,
+  readTicks: (part: CircuitComponent) => LcTicks = lcNominalTicks, netIds: string[] = []): LcTicks {
+  if ((part.kind !== "l" && part.kind !== "c") || part.terminals.length !== 2) {
+    throw new CircuitDiagnosticError(makeCircuitDiagnostic("reactive-lc", "invalid-lc-component", "unsupported", "editing", {
+      elementIds: [part.id], terminalIds: [...part.terminals], netIds,
+    }));
+  }
+  const value = part.parameters[part.kind === "l" ? "henry" : "farad"];
+  try {
+    const ticks = readTicks(part);
+    if (ticks.numerator <= 0n || ticks.denominator <= 0n) {
+      throw new CircuitDiagnosticError(lcNominalDiagnostic(part, value));
+    }
+    return ticks;
+  } catch (error) {
+    const known = diagnosticOf(error);
+    if (known) throw new CircuitDiagnosticError({ ...known, netIds });
+    throw error;
+  }
+}
+
+function graphLimit(measured: number, expected: number) {
+  return new CircuitDiagnosticError(makeCircuitDiagnostic("reactive-lc", "lc-graph-limit", "unsupported", "frequency", {
+    severity: "warning", measured, expected, unit: "1",
+  }));
 }
 
 export type LcPortAnalysis =
@@ -53,18 +101,30 @@ export function analyzeLcTopology(
   topology: CircuitTopology, port: readonly [ElementId, ElementId],
   readTicks: (part: CircuitComponent) => LcTicks = lcNominalTicks,
 ): LcPortAnalysis {
-  if (topology.components.length > MAX_LC_GRAPH_COMPONENTS) throw Error("lc-graph-limit");
+  if (topology.components.length > MAX_LC_GRAPH_COMPONENTS) {
+    throw graphLimit(topology.components.length, MAX_LC_GRAPH_COMPONENTS);
+  }
+  // A non-finite physical value would otherwise fail generic topology
+  // validation before its owner can be identified.
+  const malformed = topology.components.find(part => {
+    if (part.kind !== "l" && part.kind !== "c") return false;
+    const value = part.parameters[part.kind === "l" ? "henry" : "farad"];
+    return typeof value === "number" && !Number.isFinite(value);
+  });
+  if (malformed) lcBranchTicks(malformed, readTicks);
   const nets = netlist(topology);
   const netOf = new Map(nets.flatMap((net, index) => net.map(endpoint => [endpoint, index] as const)));
   const source = netOf.get(port[0]);
   const reference = netOf.get(port[1]);
-  if (source === undefined || reference === undefined || port[0] === port[1]) throw Error("invalid-lc-port");
+  if (source === undefined || reference === undefined || port[0] === port[1]) {
+    throw new CircuitDiagnosticError(makeCircuitDiagnostic("reactive-lc", "invalid-lc-port", "editing", "editing", {
+      terminalIds: port.filter(id => netOf.has(id)),
+    }));
+  }
 
   const branches = topology.components.map(part => {
     const { kind, terminals } = part;
-    if ((kind !== "l" && kind !== "c") || terminals.length !== 2) throw Error("invalid-lc-component");
-    const ticks = readTicks(part);
-    if (ticks.numerator <= 0n || ticks.denominator <= 0n) throw Error("invalid-lc-value");
+    const ticks = lcBranchTicks(part, readTicks, [...new Set(terminals.map(id => nets[netOf.get(id)!][0]))]);
     const n = kind === "l" ? 1000n * ticks.denominator : ticks.numerator;
     const d = kind === "l" ? ticks.numerator : 1_000_000n * ticks.denominator;
     const common = gcd(n, d);
@@ -80,7 +140,7 @@ export function analyzeLcTopology(
     }
   }
   if (!connected.has(reference)) return { kind: "open" };
-  if (connected.size > MAX_LC_GRAPH_NETS) throw Error("lc-graph-limit");
+  if (connected.size > MAX_LC_GRAPH_NETS) throw graphLimit(connected.size, MAX_LC_GRAPH_NETS);
   const active = branches.filter(branch => connected.has(branch.from));
   const nodes = [source, ...[...connected].filter(node => node !== source && node !== reference)];
   const rowOf = new Map(nodes.map((node, index) => [node, index]));

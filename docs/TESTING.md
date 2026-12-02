@@ -1,8 +1,9 @@
 ## ET-SEO-20261202 — Проверка индексации
 
-- `pnpm test` проверяет точный allowlist, общие Pages-заголовки, существующие защищённые маршруты и игнорирование подставленных заголовков. 1188 PASS в 174 файлах.
-- Production education build прошёл аудит 112 канонических URL и 120 RU/UK маршрутов. GitHub education со своим base path прошёл аудит 120 маршрутов с `noindex, nofollow` и без sitemap. Локальный семистраничный `build:mvp` прошёл проверку `noindex, nofollow` и отсутствия sitemap. Отдельное старое развёртывание `electrotutor-mvp.pages.dev` содержит 25 страниц сборки `0d4061e`. Для него требуется восстановить точный артефакт или подтвердить эквивалентность повторной сборки.
-- Контракт CI требует запуск проверки канонического артефакта в отдельном output каталоге без подмены GitHub Pages артефакта. Локальный Chromium smoke production-артефакта 2/2 PASS. HTTP на опубликованных адресах и Search Console проверяются после выкладки.
+- `pnpm test` проверяет точный allowlist, общие Pages-заголовки, прежние защищённые маршруты и игнорирование непроверенных forwarded-заголовков. 1188 PASS в 174 файлах. Production builds проверены на 112 канонических URL и 120 RU/UK маршрутах. GitHub education прошла аудит 120 маршрутов с noindex и пустой sitemap.
+- Исходный штатный [запуск 46935986451](https://github.com/ZabulaAleksey/electro-tutor/actions/runs/46935986451): 439 Chromium PASS / 6 штатных SKIP, smoke 2/2 PASS. HIGH audit заблокировал выкладку из-за cross-spawn и minimatch. Обновлены только их разрешения до 7.1.0 и 11.0.7, frozen install и pnpm audit --audit-level high проходят.
+- [GitHub Pages CI/CD](https://github.com/ZabulaAleksey/electro-tutor/actions/runs/46941886974) verify/deploy PASS на `417952415ed22e0262cc6cca796bdd0b034bcbd8`. Live GET/SEO матрица 112 страниц на основном домене, Cloudflare Pages и GitHub Pages. GitHub Pages применяет noindex через HTML, Cloudflare — через HTTP. Sitemap технических хостов не содержит URL.
+- Historical MVP: 3 regression unit PASS, отдельный Chromium 5/5 после повтора и 25/25 размещённых страниц с noindex, nofollow. Изменения HTML пропускают только SEO-метаданные и заново сгенерированный Astro uid. Статические JS, CSS, WASM и другие исходные файлы совпали.
 
 ## ET-CG — графовое редактирование и переходный решатель
 

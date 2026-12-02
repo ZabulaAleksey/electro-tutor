@@ -4,18 +4,15 @@
 
 ## ET-SEO-20261202 — Канонический домен и индексация
 
-- Status: implemented_unverified
-- Lifecycle: локальная реализация и сборки проверены; размещённые ответы и Search Console ожидаются.
+- Status: выпущено и проверено на опубликованных доменах. Ожидается результат повторного обхода Google.
 - Scope: [ET-SEO-01…05](../specs/features/search-indexing.spec.md). Основной домен `electrotutor.org`, общий алиас Cloudflare Pages, GitHub Pages и отдельный legacy MVP.
-- Dependencies: ET-CG-05 verified. Baseline `eda9ebfd`. Исходный sitemap с основного домена объявлял `electrotutor.pages.dev`. Восемь локализованных redirect-алиасов ведут на канонические контентные страницы, корневой маршрут сохраняет выбор языка.
-- Search Console baseline (27.11.2026): 80 indexed и 24 excluded. 21 alternate canonical включает два намеренных перехода LC и 19 контентных URL; ещё два исключения соответствуют ожидаемым redirects, один URL опыта maximum-power просканирован без индексации.
-- Flow: production, GitHub и legacy артефакты → CI → штатная выкладка → HTTP robots/sitemap/canonical/hreflang/noindex → Search Console. Существующие 404, CSP, base paths навигации и PWA сохраняются.
-- Evidence: локальные артефакты production (112 URL, 120 локализованных маршрутов), GitHub (0 URL, 120 локализованных маршрутов) и семистраничный профиль `build:mvp` (0 URL) прошли аудиты. Vitest 1188 PASS, ESLint и контракт GitHub workflow PASS. Chromium smoke production-артефакта 2/2: RU/UK, служебные 404 и расчёты WASM онлайн и офлайн.
-- Отдельное зеркало `electrotutor-mvp.pages.dev`: развёртывание `c0bbe0d0-280e-45dc-8dac-8d20d96782cf` из `0d4061ee8f35753187d8e8d15e9f22fe79e56955` содержит 25 страниц и 24 локализованных маршрута. Семистраничная сборка меняет исходный набор маршрутов. Для SEO-выкладки необходимо воспроизвести исторический артефакт и проверить сохранность всех маршрутов.
-- Rollback: сохранить текущий production Pages deployment и настроенный build environment перед публикацией. Если отказ только в техническом алиасе, сохранять работоспособность основного домена и проверить потенциальное снятие запрета на индексацию при rollback.
-- User actions: none.
-- NEXT: ET-SEO-DEPLOY
-- Release gate: подтвердить точный production artifact на Cloudflare, GitHub Pages и legacy alias; зарегистрировать sitemap основного домена в Google Search Console при наличии property.
+- Baseline: `eda9ebfd`, ET-CG-05 verified. Cloudflare собирал production с `SITE_URL=https://electrotutor.pages.dev`. Публичные canonical, hreflang, robots и sitemap объявляли технический домен. Обновлён только build command production. Состав страниц, переходы и существующая маршрутизация сохранены.
+- Search Console baseline (27.11.2026): 80 indexed, 24 excluded. 21 alternate canonical включает 19 исправленных контентных адресов и два намеренных LC-перехода. Ещё два адреса остаются намеренными переходами. Для maximum-power 02.12.2026 URL Inspection подтвердил индексацию на тот момент и доступность опубликованной страницы.
+- Production: [Cloudflare Pages](https://bef70eda.electrotutor.pages.dev/) из проверенного SHA, [GitHub Pages](https://github.com/ZabulaAleksey/electro-tutor/actions/runs/46941886974) из `417952415ed22e0262cc6cca796bdd0b034bcbd8`. HTTP матрица 112 страниц на каждом из трёх действующих хостов, проверены RU/UK canonical/hreflang, robots, sitemap, noindex зеркал и закрытие служебных маршрутов.
+- Отдельный historical MVP: из точного `0d4061e` выпущен `3553fffdd52379042a4b4e1864e5dcd51fee46aa` ([Pages](https://d5d5433a.electrotutor-mvp.pages.dev/)). Подтверждены прежние маршруты, сохранение исходного содержимого и 25/25 HTML с noindex. Отдельно проверен 121 неизменяемый адрес Pages — 120 URL с noindex, один 404 на проверенном пути.
+- Search Console: [sitemap обработан успешно, найдено 112 URL](https://search.google.com/search-console/sitemaps?resource_id=sc-domain%3Aelectrotutor.org). [Проверка отчёта canonical](https://search.google.com/search-console/index/drilldown?resource_id=sc-domain%3Aelectrotutor.org&item_key=CAMYGCAC) начата 02.12.2026.
+- Evidence: [TESTING](TESTING.md#et-seo-20261202--проверка-индексации). Rollback: предыдущие неизменяемые развёртывания Pages. При откате учитывается возврат старых SEO-настроек.
+- User actions: none. NEXT: повторный обход выполняет Google.
 
 ## ET-CG-01 — Графовое редактирование и расчёт схем
 

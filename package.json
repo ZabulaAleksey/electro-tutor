@@ -48,7 +48,8 @@
         "test:e2e:production-smoke": "node scripts/run-production-e2e-smoke.mjs",
         "test:e2e:root": "node scripts/check-root-e2e.mjs",
         "test:e2e:install": "playwright install chromium",
-        "verify:full": "node scripts/full-verify.mjs"
+        "verify:full": "node scripts/full-verify.mjs",
+        "release:legacy-seo": "node scripts/legacy-search-release.mjs"
     },
     "dependencies": {
         "@astrojs/mdx": "^7.0.3",

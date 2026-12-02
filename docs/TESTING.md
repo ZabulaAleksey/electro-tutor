@@ -798,3 +798,18 @@ DEV-LDC: две исходные `test_same_version_accept_cancel_has_one_atomic
 Evidence: `ELECTRO_DISPOSABLE_RACES_TERMINAL_V1` в текущей DEV-LDC Task.
 V23 потерявшая token BACKUP/session остаётся UNKNOWN_HOLD; GER-15 неизменён.
 Frontend/auth/cold acceptance и весь infrastructure MASTER остаются partial.
+
+
+## ET-LEGACY-SEO-20261202 — Проверка исторического зеркала
+
+- Точный исторический источник `0d4061e`, frozen install с pnpm 11.23.0 и сборка
+  дали 25 страниц, 24 локализованных маршрута и 121 файл. Набор sitemap URL
+  совпал с работающим зеркалом. Совпали 13 HTML целиком и 25 HTML после
+  нормализации только генерируемых Astro island UID.
+- `release:legacy-seo` подтвердил сохранность исходной карты маршрутов и байтов
+  всех ресурсов, кроме SEO-файлов и узко изменённых HTML meta/link.
+  Все три целевых Vitest и ESLint прошли. Четыре принятых публичных Chromium
+  сценария прошли на baseline и на кандидате. Дополнительный сценарий задержки
+  идентификации завершился таймаутом первого прогона на кандидате, повтор дал
+  5/5 PASS на кандидате; контрольный baseline также дал 5/5 PASS. Ответы
+  Cloudflare после выкладки проверяются отдельно.

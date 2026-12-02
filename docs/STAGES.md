@@ -1,6 +1,16 @@
 # Этапы Electro Tutor — active local track
 
-- Stage ID: ET-RC1
+- Stage ID: ET-LEGACY-SEO-20261202
+
+## ET-LEGACY-SEO-20261202 — Индексация исторического зеркала
+
+- Status: implemented_unverified
+- Scope: раздел технического зеркала в [system.spec.md](../specs/system.spec.md). Точный исходник `0d4061ee8f35753187d8e8d15e9f22fe79e56955` и действующее развёртывание `c0bbe0d0-280e-45dc-8dac-8d20d96782cf`. Базовый артефакт 25 страниц, 24 маршрута RU/UK, 121 файл.
+- Evidence: повторная сборка Astro 7.3.2 с pinned pnpm 11.23.0 и frozen lock воспроизвела 25 опубликованных sitemap URL. У 13 ответов совпали все байты, у оставшихся 12 — все байты после нормализации только Astro island UID. Функция выпуска оставляет маршруты, не-SEO HTML и все программные ресурсы неизменными относительно повторной сборки.
+- Runnable E2E: `corepack pnpm run release:legacy-seo .astro/legacy-baseline .astro/legacy-seo-verified` → существующий Direct Upload `electrotutor-mvp` → HTTP GET выборки старых маршрутов, обоих account, robots.txt и sitemap → локальная и размещённая проверка пользовательского пути.
+- Release safety: первоначальный deploy остаётся rollback. Основной проект Cloudflare `electrotutor`, GitHub Pages и backend не входят в этот артефакт.
+- User actions: none.
+- NEXT: ET-LEGACY-SEO-DEPLOY
 
 ## ET-10.3 — LessonSession lifecycle и reload
 

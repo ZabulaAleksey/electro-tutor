@@ -18,7 +18,12 @@ export function parseHeaders(source) {
   }
   return rules;
 }
-function matches(pattern,path) {return pattern.endsWith('*')?path.startsWith(pattern.slice(0,-1)):pattern===path;}
+function matches(pattern,path) {
+  const wildcard=pattern.indexOf('*');
+  if(wildcard===-1)return pattern===path;
+  const prefix=pattern.slice(0,wildcard),suffix=pattern.slice(wildcard+1);
+  return path.length>=prefix.length+suffix.length&&path.startsWith(prefix)&&path.endsWith(suffix);
+}
 export function releaseHeadersAt(rules,url) {
   const headers={'Cache-Control':'public, max-age=0, must-revalidate'};
   for(const rule of rules) {

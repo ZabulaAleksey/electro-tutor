@@ -26,7 +26,14 @@ describe("ElectroTutor host allowlist", () => {
   it("applies default noindex on every alias of the same Pages artifact", () => {
     const rules = parseHeaders(securityHeaders([], "/", { education: true, indexable: true }));
     const headers = url => releaseHeadersAt(rules, new URL(url));
-    expect(headers(searchOrigin + "/ru/")[header]).toBeUndefined();
+    for (const path of ["/ru/", "/uk/", "/ru/topics/dc/mesh-current-method/", "/uk/interactive/beam/"]) {
+      expect(headers(searchOrigin + path)[header]).toBeUndefined();
+    }
+    for (const path of ["/", "/sw.js", "/manifest.webmanifest", "/_astro/app.js", "/ru/technical.d.ts",
+      "/uk/inner/schema.json", "/uk/interactive/fourier/", "/ru/interactive/reactive-two-port/"]) {
+      expect(headers(searchOrigin + path)[header]).toBe(searchNoindex);
+    }
+    expect(rules.length).toBeLessThanOrEqual(100);
     for (const origin of technicalOrigins) expect(headers(origin + "/ru/")[header]).toBe(searchNoindex);
     expect(headers(searchOrigin + "/ru/account/")[header]).toBe(searchNoindex);
     expect(headers(searchOrigin + "/offline")[header]).toBe(searchNoindex);

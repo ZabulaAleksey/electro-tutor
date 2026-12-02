@@ -7,7 +7,7 @@ import {retiredPolicy} from './mvp-retired-routes.mjs';
 import {edgeWorkerSource,edgeRoutes} from './mvp-edge-404.mjs';
 import {publicRoutes, publicPath} from './public-mvp-contract.mjs';
 import {educationRestrictedEdgePaths} from './education-routes.mjs';
-import {searchNoindex, searchOrigin} from './search-policy.mjs';
+import {searchNoindex, searchOrigin, searchRedirectTargets} from './search-policy.mjs';
 
 export function releaseOrigin(value) {
   assert.ok(value, 'SITE_URL is required for release verification');
@@ -46,7 +46,13 @@ export function securityHeaders(documents,base='/',{education=false,indexable=fa
   const lines=['/*',`  Content-Security-Policy: ${csp}`,'  X-Content-Type-Options: nosniff','  X-Frame-Options: DENY','  Referrer-Policy: strict-origin-when-cross-origin','  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()'];
   const paths=['/',...publicRoutes].flatMap(p=>[publicPath(p,base),publicPath(p,base)+'index.html']);
   lines.push('  X-Robots-Tag: '+searchNoindex);
-  if (education && indexable) lines.push(searchOrigin+'/*','  ! X-Robots-Tag');
+  if (education && indexable) {
+    for (const language of ['ru', 'uk']) {
+      const localized=searchOrigin+'/'+language;
+      lines.push(localized+'/','  ! X-Robots-Tag',localized+'/*/','  ! X-Robots-Tag');
+      for (const path of searchRedirectTargets.keys()) lines.push(localized+path,'  X-Robots-Tag: '+searchNoindex);
+    }
+  }
   for(const p of (education ? educationRestrictedEdgePaths(base) : retiredPolicy(base).headerPaths)) lines.push(p,'  Cache-Control: no-store','  X-Robots-Tag: '+searchNoindex);
   for(const path of ['/offline','/offline.html','/404','/404.html']) lines.push(publicPath(path,base),'  X-Robots-Tag: '+searchNoindex);
   for(const p of [...new Set([...paths,...['sw.js','manifest.webmanifest','404.html','offline.html','robots.txt','sitemap-index.xml','sitemap-0.xml'].map(p=>publicPath('/'+p,base))])])lines.push(p,'  Cache-Control: no-cache');

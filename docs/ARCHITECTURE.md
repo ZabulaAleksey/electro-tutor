@@ -826,8 +826,8 @@ scope из `BaseLayout`, поэтому PWA не выходит за project-sit
 [ET-SEO](../specs/features/search-indexing.spec.md) разрешает индексацию на
 `https://electrotutor.org`. Cloudflare обслуживает основной домен и Pages-алиас
 одним education-артефактом. Правило `_headers` снимает `noindex, nofollow`
-только на основном домене; отдельные правила сохраняют запрет для служебных
-страниц. Pages Function обрабатывает SEO endpoints и существующие закрытые
+только для канонических страниц RU/UK. Ассеты, страницы-переходы и служебные
+страницы сохраняют запрет. Pages Function обрабатывает SEO endpoints и существующие закрытые
 пути. Статические страницы обслуживаются Cloudflare Pages напрямую.
 
 Workflow `.github/workflows/pages.yml` публикует отдельный артефакт GitHub

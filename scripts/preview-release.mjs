@@ -9,20 +9,32 @@ export function parseHeaders(source) {
   const rules=[];let rule;
   for(const line of source.split(/\r?\n/)) {
     if(!line.trim()||line.trimStart().startsWith('#'))continue;
-    if(!/^\s/.test(line)){rule={path:line,headers:{}};rules.push(rule);continue;}
-    assert.ok(rule,'Header before route');const match=line.trim().match(/^([^:]+):\s*(.*)$/);assert.ok(match,'Malformed header');
+    if(!/^\s/.test(line)){rule={path:line,headers:{},detach:[]};rules.push(rule);continue;}
+    assert.ok(rule,'Header before route');
+    const trimmed=line.trim();
+    if(trimmed.startsWith('! ')){rule.detach.push(trimmed.slice(2));continue;}
+    const match=trimmed.match(/^([^:]+):\s*(.*)$/);assert.ok(match,'Malformed header');
     rule.headers[match[1]]=match[2];
   }
   return rules;
 }
 function matches(pattern,path) {return pattern.endsWith('*')?path.startsWith(pattern.slice(0,-1)):pattern===path;}
+export function releaseHeadersAt(rules,url) {
+  const headers={'Cache-Control':'public, max-age=0, must-revalidate'};
+  for(const rule of rules) {
+    const path=rule.path.startsWith('https://') ? url.origin+url.pathname : url.pathname;
+    if(!matches(rule.path,path))continue;
+    for(const name of rule.detach)delete headers[name];
+    Object.assign(headers,rule.headers);
+  }
+  return headers;
+}
 export async function createReleasePreview(root) {
   root=await realpath(root);const rules=parseHeaders(await readFile(join(root,'_headers'),'utf8'));
   return createServer(async(req,res)=>{
     try {
       const url=new URL(req.url,'http://127.0.0.1'),path=decodeURIComponent(url.pathname);
-      const headers={'Cache-Control':'public, max-age=0, must-revalidate'};
-      for(const rule of rules)if(matches(rule.path,path))Object.assign(headers,rule.headers);
+      const headers=releaseHeadersAt(rules,url);
       async function send(file,status=200) {
         const real=await realpath(file),rel=relative(root,real);assert.ok(rel&&!rel.startsWith('..'+sep)&&rel!=='..'&&!rel.startsWith(sep),'Outside artifact');
         const data=await readFile(real),ext=extname(real),mime={'.js':'text/javascript','.css':'text/css','.html':'text/html; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.xml':'application/xml','.txt':'text/plain; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.wasm':'application/wasm','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf'}[ext]||'application/octet-stream';

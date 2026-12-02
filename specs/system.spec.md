@@ -133,7 +133,7 @@ system-owned meeting port; provider-specific SDK, types, domain, commands и scr
 ### NFR-002 SEO
 
 Публичные страницы должны содержать корректные `title`, `description`,
-canonical и `hreflang`. Production-сборка должна получать точный `SITE_URL`, а
+canonical и `hreflang`. Политика [ET-SEO](features/search-indexing.spec.md) разрешает индексацию только на `electrotutor.org`. Production-сборка должна получать точный `SITE_URL`, а
 не публиковаться с резервным доменом `electrotutor.example`.
 
 ### NFR-003 Адаптивность и доступность

@@ -34,7 +34,7 @@ describe('bounded Pages404 delivery',()=>{
       const response=await handler.fetch(new Request('https://example.test/uk/?secret=never-reflect',{method,headers:{Authorization:'never-reflect'}}));
       expect(response.status).toBe(404);
       expect(await response.text()).toBe(method==='HEAD'?'':html);
-      for(const [key,value]of Object.entries({...globalHeaders,'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex','X-ElectroTutor-Route-Guard':'v1'})) expect(response.headers.get(key)).toBe(value);
+      for(const [key,value]of Object.entries({...globalHeaders,'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','X-ElectroTutor-Route-Guard':'v1'})) expect(response.headers.get(key)).toBe(value);
       expect(response.headers.has('Location')).toBe(false);
     }
     expect(source).not.toMatch(/ASSETS|request\.(?:url|headers|body)|https:\/\//);

@@ -29,6 +29,7 @@ denominator, но только binding SPEC создаёт обязательс�
 | `features/transmission-line-transient.spec.md` | Действует | Расчёт переходных процессов, редактор, рукописный ввод и экспорт |
 | `features/transmission-line-steady.spec.md` | Действует | Установившийся режим длинной линии, параметры RLGC и ABCD |
 | `features/localization.spec.md` | Действует | Проверяемый production-контракт RU/UK для routes, UI, metadata и accessibility |
+| `features/search-indexing.spec.md` | Запрос владельца 2026-12-02 | ET-SEO-01..05: канонический домен и политика индексации на зеркалах |
 | `features/base-path-portability.spec.md` | Действует | Единый site/base URL contract для root и project-site artifacts |
 | `features/pre-deploy-quality-gates.spec.md` | Действует | Единый full-verify pipeline и безопасная передача проверенного artifact в GitHub Pages deploy |
 | `features/profiles-capabilities-audit.spec.md` | Действует; runtime verified | Реализованный `ET-09.4` contract: private Student/Tutor profiles, stable Account owner, trusted capability grants, authorization matrix и atomic audit |

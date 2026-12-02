@@ -1,6 +1,20 @@
 # Этапы Electro Tutor — active local track
 
-- Stage ID: ET-CG-05
+- Stage ID: ET-SEO-20261202
+
+## ET-SEO-20261202 — Канонический домен и индексация
+
+- Status: implemented_unverified
+- Lifecycle: локальная реализация и сборки проверены; размещённые ответы и Search Console ожидаются.
+- Scope: [ET-SEO-01…05](../specs/features/search-indexing.spec.md). Основной домен `electrotutor.org`, общий алиас Cloudflare Pages, GitHub Pages и отдельный legacy MVP.
+- Dependencies: ET-CG-05 verified. Baseline `eda9ebfd`. Исходный sitemap с основного домена объявлял `electrotutor.pages.dev`. Восемь локализованных redirect-алиасов ведут на канонические контентные страницы, корневой маршрут сохраняет выбор языка.
+- Search Console baseline (27.11.2026): 80 indexed и 24 excluded. 21 alternate canonical включает два намеренных перехода LC и 19 контентных URL; ещё два исключения соответствуют ожидаемым redirects, один URL опыта maximum-power просканирован без индексации.
+- Flow: production, GitHub и legacy артефакты → CI → штатная выкладка → HTTP robots/sitemap/canonical/hreflang/noindex → Search Console. Существующие 404, CSP, base paths навигации и PWA сохраняются.
+- Evidence: локальные артефакты production (112 URL, 120 локализованных маршрутов), GitHub (0 URL, 120 локализованных маршрутов), legacy MVP (0 URL, 7 публичных страниц) прошли аудиты. Vitest 1188 PASS, ESLint и контракт GitHub workflow PASS. Chromium smoke production-артефакта 2/2: RU/UK, служебные 404 и расчёты WASM онлайн и офлайн.
+- Rollback: сохранить текущий production Pages deployment и настроенный build environment перед публикацией. Если отказ только в техническом алиасе, сохранять работоспособность основного домена и проверить потенциальное снятие запрета на индексацию при rollback.
+- User actions: none.
+- NEXT: ET-SEO-DEPLOY
+- Release gate: подтвердить точный production artifact на Cloudflare, GitHub Pages и legacy alias; зарегистрировать sitemap основного домена в Google Search Console при наличии property.
 
 ## ET-CG-01 — Графовое редактирование и расчёт схем
 

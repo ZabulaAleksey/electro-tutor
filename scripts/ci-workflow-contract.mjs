@@ -9,6 +9,7 @@ const requiredRuns = [
   "pnpm run backend:check",
   "pnpm exec playwright install --with-deps chromium",
   "pnpm run verify:full -- --skip-install",
+  'SITE_URL=https://electrotutor.org BASE_PATH=/ BUILD_OUTPUT_DIR="$RUNNER_TEMP/electrotutor-production-seo" pnpm run build',
 ];
 const requiredActions = [
   "actions/checkout",

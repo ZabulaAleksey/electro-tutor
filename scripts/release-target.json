@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "stage": "ET-REL-005",
-  "site": "https://electrotutor.pages.dev",
+  "site": "https://electrotutor.org",
+  "technicalAlias": "https://electrotutor.pages.dev",
   "basePath": "/",
   "mode": "static-mvp",
   "providerRecommendation": "cloudflare-pages",

@@ -24,7 +24,7 @@
 
 - Все internal page/lesson links, redirect, public assets, manifest и service
   worker registration учитывают `BASE_PATH`.
-- Canonical и `ru`/`uk`/`x-default` hreflang включают base path ровно один раз.
+- Canonical и `ru`/`uk`/`x-default` hreflang используют корневые URL основного домена по [ET-SEO](search-indexing.spec.md). Навигация, маршрутизация и ассеты учитывают deployment base path.
 - Locale switch сохраняет semantic route, versioned query и hash под обоими
   deployment modes.
 - PWA manifest использует scope-relative URLs; service worker вычисляет scope
@@ -42,7 +42,7 @@
 3. `BASE-003`: Live browser smoke открывает direct home, nested lesson и interactive route,
    проверяет assets, 404 и locale switch с query/hash под непустым base.
 4. `BASE-004`: Service worker script URL/scope и offline cache paths соответствуют base.
-5. `BASE-005`: GitHub Pages workflow явно передаёт production build значения
+5. `BASE-005`: GitHub Pages workflow явно передаёт технической сборке значения
    `SITE_URL=https://zabulaaleksey.github.io` и
    `BASE_PATH=/electro-tutor/`; artifact audit подтверждает этот project base и
    не допускает localhost/machine-local URL.

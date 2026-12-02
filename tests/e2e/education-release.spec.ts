@@ -12,7 +12,7 @@ test("published study sections are bilingual and reserved services stay unavaila
     const response = await request.get(at(path), { maxRedirects: 0 });
     expect(response.status(), path).toBe(404);
     if (process.env.E2E_RELEASE_HEADERS === "1") {
-      expect(await response.text(), path).toContain('content="noindex"');
+      expect(await response.text(), path).toContain('content="noindex, nofollow"');
       expect(response.headers()["cache-control"], path).toContain("no-store");
     }
   }

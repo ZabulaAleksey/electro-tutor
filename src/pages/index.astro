@@ -7,7 +7,7 @@ const full = !mvpMode(import.meta.env.PUBLIC_MVP_MODE, true);
 if (!full) return Astro.redirect(`${base}ru/`);
 ---
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"/><title>ElectroTutor</title>
+<html lang="ru"><head><meta charset="utf-8"/><meta name="robots" content="noindex, nofollow"/><title>ElectroTutor</title>
   <script is:inline define:vars={{base}}>
     let language = "ru";
     try { if (localStorage.getItem("potential-language") === "uk") language = "uk"; } catch {}

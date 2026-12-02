@@ -8,15 +8,17 @@ import { normalizeBasePath, normalizeSiteOrigin } from "./scripts/site-contract.
 
 const mode = process.env.NODE_ENV === "production" ? "production" : "development";
 const env = { ...loadEnv(mode, process.cwd(), ""), ...process.env };
-import { isPublicPage, mvpMode } from "./scripts/public-mvp-contract.mjs";
+import { mvpMode } from "./scripts/public-mvp-contract.mjs";
 import { mvpWorkerIntegration } from "./scripts/mvp-worker.mjs";
 import { releaseHeadersIntegration } from "./scripts/release-policy.mjs";
-import { educationRoutesIntegration } from "./scripts/education-routes.mjs";
+import { educationRoutesIntegration, restrictedEducationPaths } from "./scripts/education-routes.mjs";
 import { educationReleaseIntegration } from "./scripts/education-release.mjs";
+import { indexableBuild, isSearchPage } from "./scripts/search-policy.mjs";
 const education = env.PUBLIC_EDUCATION_MODE === "true";
 const mvp = !education && mvpMode(env.PUBLIC_MVP_MODE);
 const site = normalizeSiteOrigin(env.SITE_URL || "https://electrotutor.example");
 const base = normalizeBasePath(env.BASE_PATH);
+const indexable = indexableBuild(site, base, education);
 
 const lightThemeStyles = {
   postcssPlugin: "electrotutor-light-theme",
@@ -41,6 +43,7 @@ export default defineConfig({
     define: {
       "import.meta.env.PUBLIC_MVP_MODE": JSON.stringify(String(mvp)),
       "import.meta.env.PUBLIC_EDUCATION_MODE": JSON.stringify(String(education)),
+      "import.meta.env.PUBLIC_SEARCH_INDEXABLE": JSON.stringify(String(indexable)),
       ...(mvp || education ? {"import.meta.env.PUBLIC_API_ORIGIN":JSON.stringify("")} : {}),
     },
     ...(themeConfiguration.allowDark ? {} : { css: { postcss: { plugins: [lightThemeStyles] } } }),
@@ -49,11 +52,12 @@ export default defineConfig({
   trailingSlash: "always",
   outDir: env.BUILD_OUTPUT_DIR || "./dist",
   output: "static",
-  integrations: [react(), mdx(), sitemap({ filter: page => {
-    const path = new URL(page).pathname;
-    if (/\/(?:ru|uk)\/interactive\/fourier\/$/.test(path)) return false;
-    return !mvp || (path !== base && isPublicPage(path, base));
-  } }), ...(mvp ? [releaseHeadersIntegration(base),mvpWorkerIntegration(base)] : []), ...(education ? [educationRoutesIntegration, educationReleaseIntegration(base)] : [])],
+  integrations: [
+    react(), mdx(),
+    ...(indexable ? [sitemap({ filter: page => isSearchPage(new URL(page).pathname, restrictedEducationPaths) })] : []),
+    ...(mvp ? [releaseHeadersIntegration(base), mvpWorkerIntegration(base)] : []),
+    ...(education ? [educationRoutesIntegration, educationReleaseIntegration(base, indexable)] : []),
+  ],
   build: {
     format: "directory",
   },

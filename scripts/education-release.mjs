@@ -5,7 +5,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { edgeWorkerSource } from "./mvp-edge-404.mjs";
 import { educationEdgeRoutes, restrictedEducationPaths } from "./education-routes.mjs";
 import { assertPublicText, filesUnder, securityHeaders } from "./release-policy.mjs";
-import { normalizeBasePath } from "./site-contract.mjs";
+import { normalizeBasePath, normalizeSiteOrigin } from "./site-contract.mjs";
+import { auditSearchArtifact } from "./search-artifact.mjs";
+import { indexableBuild, searchEdgePolicy } from "./search-policy.mjs";
 
 const marker = "education-build.json";
 const matchRestrictedFile = file => restrictedEducationPaths.some(route => {
@@ -13,11 +15,11 @@ const matchRestrictedFile = file => restrictedEducationPaths.some(route => {
   return file === path || file === `${path}.html` || file.startsWith(`${path}/`);
 });
 
-function publicationHeaders(html, base) {
-  return securityHeaders(html, base, { education: true });
+function publicationHeaders(html, base, indexable) {
+  return securityHeaders(html, base, { education: true, indexable });
 }
 
-export function educationReleaseIntegration(base) {
+export function educationReleaseIntegration(base, indexable) {
   return {
     name: "electrotutor-education-release",
     hooks: {
@@ -25,7 +27,7 @@ export function educationReleaseIntegration(base) {
         const root = fileURLToPath(dir);
         const files = await filesUnder(root);
         const html = await Promise.all(files.filter(file => file.endsWith(".html")).map(file => readFile(join(root, file), "utf8")));
-        const headers = publicationHeaders(html, base);
+        const headers = publicationHeaders(html, base, indexable);
         const notFound = await readFile(join(root, "404.html"), "utf8");
         const workerPath = join(root, "sw.js");
         const worker = await readFile(workerPath, "utf8");
@@ -35,7 +37,7 @@ export function educationReleaseIntegration(base) {
         assert.ok(worker.includes('v2`'), "Service worker release version marker missing");
         await Promise.all([
           writeFile(join(root, "_headers"), headers),
-          writeFile(join(root, "_worker.js"), edgeWorkerSource({ html: notFound, headers })),
+          writeFile(join(root, "_worker.js"), edgeWorkerSource({ html: notFound, headers, search: searchEdgePolicy(base, indexable) })),
           writeFile(join(root, "_routes.json"), JSON.stringify(educationEdgeRoutes(base), null, 2) + "\n"),
           writeFile(workerPath, worker.replace('v2`', 'education-v1`').replace(restrictedDeclaration, `[${restricted}]`)),
           writeFile(join(root, marker), JSON.stringify({ profile: "education" }) + "\n"),
@@ -45,7 +47,7 @@ export function educationReleaseIntegration(base) {
   };
 }
 
-export async function auditEducationRelease(root, base = "/") {
+export async function auditEducationRelease(root, base = "/", indexable = false) {
   const files = await filesUnder(root);
   const html = [];
   for (const file of files) {
@@ -65,15 +67,18 @@ export async function auditEducationRelease(root, base = "/") {
   const [headers, notFound, worker, routes, serviceWorker] = await Promise.all(
     ["_headers", "404.html", "_worker.js", "_routes.json", "sw.js"].map(read),
   );
-  assert.equal(headers, publicationHeaders(html, base));
-  assert.match(notFound, /name="robots" content="noindex"/);
-  assert.equal(worker, edgeWorkerSource({ html: notFound, headers }));
+  assert.equal(headers, publicationHeaders(html, base, indexable));
+  assert.match(notFound, /name="robots" content="noindex, nofollow"/);
+  assert.equal(worker, edgeWorkerSource({ html: notFound, headers, search: searchEdgePolicy(base, indexable) }));
   assert.deepEqual(JSON.parse(routes), educationEdgeRoutes(base));
   assert.match(serviceWorker, /education-v1/);
   for (const route of restrictedEducationPaths) assert.ok(serviceWorker.includes(`withBase("${route}")`), `Service worker missing guard: ${route}`);
+  await auditSearchArtifact(root, indexable);
   console.log(`Education release audit passed: ${html.length} HTML, ${restrictedEducationPaths.length} restricted paths, CSP and offline guards.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  await auditEducationRelease(resolve(process.env.BUILD_OUTPUT_DIR || "dist"), normalizeBasePath(process.env.BASE_PATH));
+  const base = normalizeBasePath(process.env.BASE_PATH);
+  const site = normalizeSiteOrigin(process.env.SITE_URL || "https://electrotutor.example");
+  await auditEducationRelease(resolve(process.env.BUILD_OUTPUT_DIR || "dist"), base, indexableBuild(site, base, true));
 }

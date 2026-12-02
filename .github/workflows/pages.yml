@@ -85,6 +85,9 @@ jobs:
           PW_TEST_CONNECT_WS_ENDPOINT: ws://127.0.0.1:49301/
         run: pnpm run verify:full -- --skip-install
 
+      - name: Verify canonical Cloudflare search artifact
+        run: SITE_URL=https://electrotutor.org BASE_PATH=/ BUILD_OUTPUT_DIR="$RUNNER_TEMP/electrotutor-production-seo" pnpm run build
+
       - name: Stop owned Chromium
         if: always()
         run: |

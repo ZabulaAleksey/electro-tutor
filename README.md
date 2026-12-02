@@ -40,7 +40,7 @@
 В ElectroTutor доступны учебник, решения и интерактивные лаборатории в RU/UK.
 Можно изменять параметры схемы и сравнивать результаты расчёта. После установки
 service worker ранее посещённые материалы доступны офлайн.
-[Cloudflare Pages](https://electrotutor.pages.dev/ru/) · [GitHub Pages](https://zabulaaleksey.github.io/electro-tutor/ru/)
+[ElectroTutor](https://electrotutor.org/ru/) · [Зеркало Cloudflare Pages](https://electrotutor.pages.dev/ru/) · [Зеркало GitHub Pages](https://zabulaaleksey.github.io/electro-tutor/ru/)
 
 ## Что доступно в полной сборке
 

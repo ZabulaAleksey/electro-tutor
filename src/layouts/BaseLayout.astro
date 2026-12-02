@@ -15,18 +15,20 @@ import ThemeToggle from "../components/ThemeToggle.astro";
 import { themeConfiguration } from "../theme-configuration.mjs";
 import LanguageSwitcher from "../components/LanguageSwitcher.astro";
 import { learningSections } from "../learning/section-routes";
+import { canonicalSearchUrl, isSearchPage, searchNoindex } from "../../scripts/search-policy.mjs";
 
 interface Props {
   title: string; description: string; language: Language;
   active?: "home" | "topics" | "solutions" | "interactive" | "tools" | "engineering-board" | "board" | "classroom" | "services" | "my-services" | "contacts" | "account";
-  alternatePath?: string; keywords?: string[]; hasTranslation?: boolean;
+  alternatePath?: string; keywords?: string[]; hasTranslation?: boolean; noindex?: boolean;
 }
-const { title, description, language, active = "home", alternatePath = "/", keywords = [], hasTranslation = true } = Astro.props;
+const { title, description, language, active = "home", alternatePath = "/", keywords = [], hasTranslation = true, noindex = false } = Astro.props;
 const copy = getLocale(language);
 const otherLanguage = getOtherLanguage(language);
-const canonical = new URL(localePath(language, alternatePath), Astro.site);
-const alternate = new URL(localePath(otherLanguage, alternatePath), Astro.site);
-const defaultAlternate = new URL(localePath("ru", alternatePath), Astro.site);
+const canonical = canonicalSearchUrl(localePath(language, alternatePath, "/"));
+const alternate = canonicalSearchUrl(localePath(otherLanguage, alternatePath, "/"));
+const defaultAlternate = canonicalSearchUrl(localePath("ru", alternatePath, "/"));
+const indexable = import.meta.env.PUBLIC_SEARCH_INDEXABLE === "true" && !noindex && isSearchPage(canonical.pathname);
 const manifestPath = withBasePath("/manifest.webmanifest");
 const iconPath = withBasePath("/icons/potential.svg");
 const webFontScriptPath = withBasePath("/scripts/web-font.js");
@@ -62,6 +64,7 @@ const footerLinks = [
   {keywords.length > 0 && <meta name="keywords" content={keywords.join(", ")} />}
   <link rel="manifest" href={manifestPath} />
   <link rel="icon" href={iconPath} type="image/svg+xml" />
+  {!indexable && <meta name="robots" content={searchNoindex} />}
   <link rel="canonical" href={canonical} />
   {hasTranslation && <link rel="alternate" hreflang={otherLanguage} href={alternate} />}
   <link rel="alternate" hreflang={language} href={canonical} />

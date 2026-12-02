@@ -16,6 +16,7 @@
       "specs/features/booking-reminders.spec.md",
       "specs/system.spec.md",
       "specs/features/base-path-portability.spec.md",
+      "specs/features/search-indexing.spec.md",
       "specs/features/circular-diagram-state.spec.md",
       "specs/features/reactive-two-port.spec.md",
       "specs/features/context-automation.spec.md",
@@ -147,6 +148,37 @@
     "UNAVAILABLE"
   ],
   "rows": [
+    {
+      "requirement_ids": [
+        "ET-SEO-01",
+        "ET-SEO-02",
+        "ET-SEO-03",
+        "ET-SEO-04",
+        "ET-SEO-05"
+      ],
+      "domain": "search-indexing",
+      "status": "IMPLEMENTED",
+      "code": [
+        "scripts/search-policy.mjs",
+        "scripts/education-release.mjs",
+        "src/layouts/BaseLayout.astro"
+      ],
+      "unit": [
+        "scripts/search-policy.test.mjs"
+      ],
+      "integration": [
+        "Local production, GitHub Pages and legacy MVP builds passed their artifact audits."
+      ],
+      "e2e": [
+        "Local production artifact Chromium smoke: 2 PASS (bilingual pages, reserved 404, executable WASM online and offline)."
+      ],
+      "runtime": "Cloudflare _headers and the bounded SEO metadata Worker distinguish the primary domain from technical aliases.",
+      "security": "Default noindex, exact production origin, forwarding headers cannot change the decision.",
+      "a11y": "SEO response metadata only; existing navigation and locale switching remain available.",
+      "observability": "Artifact audit verifies sitemap inventory and explicit noindex for technical HTML.",
+      "gap": "Production delivery and Search Console evidence pending.",
+      "action": "Check the published domains and capture Search Console processing status in STAGES."
+    },
     {
       "requirement_ids": [
         "EVAL-00"

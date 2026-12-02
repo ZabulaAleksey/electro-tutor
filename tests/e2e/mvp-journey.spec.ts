@@ -42,7 +42,7 @@ test('public URLs, canonical, sitemap, robots, contacts and hidden 404 routes',a
  const root=await(await request.get(base)).text();expect(root).toContain('lang="ru"');expect(root).toContain('noindex');expect(root).toContain('Перейти на главную');
  for(const p of ['ru/','ru/help/','ru/privacy/','ru/contacts/',book.slice(base.length),examples.slice(base.length),lab.slice(base.length)])expect((await request.get(base+p)).status()).toBe(200);
  for(const p of ['uk/','ru/topics/','ru/interactive/','ru/account/','ru/board/','ru/services/','ru/topics/ac/ohm-law/']){const response=await request.get(base+p);expect(response.status(),p).toBe(404);expect(await response.text()).toContain('noindex');}
- const sitemap=await(await request.get(base+'sitemap-0.xml')).text();expect([...sitemap.matchAll(/<loc>/g)]).toHaveLength(7);expect(sitemap).not.toContain('/uk/');expect((await(await request.get(base+'robots.txt')).text())).toContain('sitemap-index.xml');
+ expect((await request.get(base+'sitemap-0.xml')).status()).toBe(404);expect((await(await request.get(base+'robots.txt')).text())).not.toContain('Sitemap:');
  await page.goto(base+'ru/contacts/');await expect(page.getByRole('link',{name:'aleksey.zabula@gmail.com',exact:true})).toHaveAttribute('href','mailto:aleksey.zabula@gmail.com');await expect(page.getByRole('link',{name:'t.me/toemath',exact:true})).toHaveAttribute('href','https://t.me/toemath');await expect(page.locator('link[hreflang="uk"]')).toHaveCount(0);
 });
 

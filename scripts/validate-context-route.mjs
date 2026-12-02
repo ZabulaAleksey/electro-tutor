@@ -126,6 +126,7 @@ const requirementIdPrefixes = [
   "CDS-AC",
   "L10N",
   "BASE",
+  "ET-SEO",
   "AUTHZ",
   "ACCESS",
   "SESSION",

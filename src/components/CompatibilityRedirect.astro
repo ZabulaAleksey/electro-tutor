@@ -3,11 +3,12 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { localePath } from "../site-path";
 import type { Language } from "../types";
 
-interface Props { language: Language; destinationPath: string; alternatePath: string; title: string; description: string; }
-const { language, destinationPath, alternatePath, title, description } = Astro.props;
+interface Props { language: Language; destinationPath: string; title: string; description: string; }
+const { language, destinationPath, title, description } = Astro.props;
+const alternatePath = destinationPath.split(/[?#]/, 1)[0];
 const destination = localePath(language, destinationPath);
 ---
-<BaseLayout {title} {description} {language} active="interactive" {alternatePath}>
+<BaseLayout {title} {description} {language} active="interactive" {alternatePath} noindex>
   <noscript slot="head"><meta http-equiv="refresh" content={`0;url=${destination}`} /></noscript>
   <p><a data-laboratory-redirect href={destination}>{language === "ru" ? "Открыть лабораторию" : "Відкрити лабораторію"}</a></p>
   <script>

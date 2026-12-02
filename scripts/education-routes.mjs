@@ -1,4 +1,5 @@
 import { publicPath } from "./public-mvp-contract.mjs";
+import { searchMetadataPaths } from "./search-policy.mjs";
 
 const learningPages = [
   "interactive", "interactive/beam", "interactive/circuit-editor", "interactive/circuit-editor/topology", "interactive/circular-diagram", "interactive/fourier", "interactive/fourier/bases", "interactive/fourier/polygon-motion", "interactive/rolling", "interactive/reactive-two-port", "interactive/reactive-two-port-graph", "interactive/reactive-two-port-graph/experiment", "interactive/power-system",
@@ -13,13 +14,17 @@ export const restrictedEducationPaths = [
   "/api", "/auth", "/checkout", "/payments",
 ];
 
+export function educationRestrictedEdgePaths(base) {
+  return restrictedEducationPaths.flatMap(route => {
+    const path = publicPath(route, base);
+    return [path, path + "/*"];
+  });
+}
+
 export function educationEdgeRoutes(base = "/") {
   return {
     version: 1,
-    include: restrictedEducationPaths.flatMap(route => {
-      const path = publicPath(route, base);
-      return [path, `${path}/*`];
-    }),
+    include: [...educationRestrictedEdgePaths(base), ...searchMetadataPaths.map(path => publicPath(path, base))],
     exclude: [],
   };
 }

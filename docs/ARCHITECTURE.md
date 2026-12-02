@@ -698,8 +698,9 @@ prompts/                     протокол поэтапного продол�
 `/electro-tutor/` переходит на `/electro-tutor/ru/` внутри static site build;
 отдельный Cloudflare edge redirect не нужен.
 
-`astro.config.mjs` нормализует независимые параметры `SITE_URL` (origin для
-canonical/sitemap) и `BASE_PATH` (deployment prefix). Runtime-код формирует
+`astro.config.mjs` нормализует независимые параметры `SITE_URL` (origin сборки)
+и `BASE_PATH` (deployment prefix). Canonical, hreflang и production sitemap
+используют канонический origin из `scripts/search-policy.mjs`. Runtime-код формирует
 внутренние URL только через `site-path.ts` и `import.meta.env.BASE_URL`, поэтому
 один artifact contract работает в `/` и, например, `/electro-tutor/`.
 
@@ -820,14 +821,20 @@ Manifest использует scope-relative URL, а worker выводит offli
 из `self.registration.scope`. Регистрация получает base-aware script URL и
 scope из `BaseLayout`, поэтому PWA не выходит за project-site prefix.
 
-## Исторический GitHub Pages SEO/profile
+## Публичный домен и технические зеркала
 
-`astro.config.mjs` строит canonical и sitemap от `SITE_URL`, а маршруты и assets
-— от `BASE_PATH`; резервный origin `https://electrotutor.example` допустим
-только локально. Активный workflow `.github/workflows/pages.yml` явно задаёт
-`SITE_URL=https://zabulaaleksey.github.io` и `BASE_PATH=/electro-tutor/`.
-Build завершается аудитом внутренних HTML/CSS/manifest targets, PWA scope и
-запретом localhost/machine-local URL.
+[ET-SEO](../specs/features/search-indexing.spec.md) разрешает индексацию на
+`https://electrotutor.org`. Cloudflare обслуживает основной домен и Pages-алиас
+одним education-артефактом. Правило `_headers` снимает `noindex, nofollow`
+только для канонических страниц RU/UK. Ассеты, страницы-переходы и служебные
+страницы сохраняют запрет. Pages Function обрабатывает SEO endpoints и существующие закрытые
+пути. Статические страницы обслуживаются Cloudflare Pages напрямую.
+
+Workflow `.github/workflows/pages.yml` публикует отдельный артефакт GitHub
+с `SITE_URL=https://zabulaaleksey.github.io` и `BASE_PATH=/electro-tutor/`.
+Его страницы содержат `meta robots` с запретом индексации и canonical основного
+домена. Legacy MVP также публикуется с запретом индексации. Сборка сверяет
+HTML/CSS/manifest targets, PWA scope, canonical, hreflang и состав sitemap.
 
 Deployment boundary:
 

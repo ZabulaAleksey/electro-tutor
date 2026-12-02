@@ -1,4 +1,5 @@
-export const GET = ({site}: {site:URL}) => new Response(`User-agent: *
-Allow: /
-Sitemap: ${new URL(import.meta.env.BASE_URL+"sitemap-index.xml",site)}
-`,{headers:{"Content-Type":"text/plain"}});
+import { robotsContent } from "../../../scripts/search-policy.mjs";
+
+export const GET = () => new Response(robotsContent(false), {
+  headers: { "Content-Type": "text/plain; charset=utf-8" },
+});

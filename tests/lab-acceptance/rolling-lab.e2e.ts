@@ -48,7 +48,7 @@ test.describe("Chromium with WebGL", () => {
   test("catalogue G calculates in a real Worker, renders the body, caches playback and exports a replayable experiment", async ({ page }, info) => {
     const { workers, errors } = observe(page);
     await page.goto(`${prefix}/ru/interactive/`);
-    await page.getByRole("link", { name: "Качение тела по заданному следу", exact: true }).click();
+    await page.getByRole("link", { name: "Построение траектоида", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(route("ru") + "$"));
     await expect(page.locator(lab)).toBeVisible();
     await expect(page.locator(analysis)).toHaveCount(0);
@@ -256,4 +256,27 @@ test.describe("mobile WebGL budget", () => {
     await capture(page, info, "rolling-g-webgl-mobile.png");
     await info.attach("rolling-mobile-budget", { contentType: "application/json", body: JSON.stringify(geometry) });
   });
+});
+
+test("straight trace links the contact marker to the calculation", async ({ page }) => {
+  await page.goto(route("ru"));
+  await page.locator('[data-rolling-preset="line"]').click();
+  await page.locator(play).click();
+  const steps = page.locator("[data-rolling-steps]");
+  await expect(steps).toBeVisible();
+  await page.locator(stop).click();
+  const marker = page.locator("[data-rolling-contact]");
+  const start = await numeric(marker, "cx");
+  await expect(steps).toContainText("P ≈ (-1; 0)");
+  await page.locator(seek).press("End");
+  await expect(steps).toContainText("Расчётный след Q ≈ (1; 0)");
+  // Each midpoint replay step covers the chord 2R sin(Δφ/2), with R = 1 m.
+  const n = await numeric(page.locator(analysis), "data-poses") - 1;
+  const x = 2 * n * Math.sin(1 / n) - 1;
+  expect(Math.abs(x - 1)).toBeLessThan(1e-3);
+  await expect(steps).toContainText(`P ≈ (${x.toFixed(6).replace(".", ",")}; 0)`);
+  await expect(steps).toContainText("2 / 1 ≈ 2 рад");
+  expect(await numeric(marker, "cx")).toBeGreaterThan(start);
+  await page.locator('[data-rolling-preset="arc"]').click();
+  await expect(steps).toHaveCount(0);
 });

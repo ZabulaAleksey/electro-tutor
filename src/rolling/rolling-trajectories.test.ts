@@ -279,3 +279,25 @@ describe("EVAL-07 rolling trajectories", () => {
       .toThrow("NO_CERTIFIED_SHAPE");
   });
 });
+
+describe("analytical rolling contacts", () => {
+  for (const radius of [.75, 1.5]) {
+    for (const kind of ["line", "arc"] as const) {
+      it(`${kind} at R=${radius} follows the exact path without slip`, () => {
+        const input: RollingInput = kind === "line" ? stroke([[-1, 0], [1, 0]], radius)
+          : { trace: { kind: "preset", preset: "arc" }, radius, quality: "full" };
+        const { shape, poses } = solveRollingFeasibility(prepareRollingTrack(input));
+        const replay = verifyRollingReplay(shape, poses);
+        expect(poses.at(-1)!.s).toBeCloseTo(kind === "line" ? 2 : Math.PI / Math.SQRT2, 10);
+        expect(replay.maxSlipOverSpeed).toBeLessThan(1e-3);
+        for (const [i, { s, target, orientation }] of poses.entries()) {
+          const exact: Point2 = kind === "line" ? [s - 1, 0] : [Math.sin(s), 1 - Math.cos(s)];
+          expect(distance(target, exact)).toBeLessThan(1e-10);
+          const [x, y] = replay.contacts[i];
+          expect(distance([x, y], exact)).toBeLessThan(1e-3 * radius);
+          if (kind === "line") expect(orientation[2]).toBeCloseTo(Math.sin(s / (2 * radius)), 10);
+        }
+      });
+    }
+  }
+});

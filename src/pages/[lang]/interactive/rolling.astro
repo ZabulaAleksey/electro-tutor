@@ -7,10 +7,10 @@ import type { Language } from "../../../types";
 export function getStaticPaths() { return [{ params: { lang: "ru" } }, { params: { lang: "uk" } }]; }
 const language = Astro.params.lang as Language;
 const ru = language === "ru";
-const title = ru ? "Качение тела по заданному следу" : "Кочення тіла за заданим слідом";
+const title = ru ? "Построение траектоида" : "Побудова траєктоїда";
 const description = ru
-  ? "Рассчитайте форму тела по следу точки контакта и проследите его качение на плоскости."
-  : "Розрахуйте форму тіла за слідом точки контакту й простежте його кочення на площині.";
+  ? "Задайте след на плоскости. Модель подберёт форму тела, которое при качении без проскальзывания касается плоскости вдоль этой линии. В каждый момент точка тела в месте контакта неподвижна относительно плоскости."
+  : "Задайте слід на площині. Модель підбере форму тіла, яке під час кочення без ковзання торкається площини вздовж цієї лінії. Щомиті точка тіла в місці контакту нерухома відносно площини.";
 ---
 <BaseLayout {title} {description} {language} active="interactive" alternatePath="/interactive/rolling/">
   <LaboratoryPage {language} title={title} description={description}>

@@ -11,6 +11,10 @@ import "./RollingLab.css";
 
 const copy = {
   ru: {
+    line: "Прямая", steps: "Расчёт для точки P", path: "Путь", angle: "Накопленный угол", rate: "Угловая скорость",
+    guide: "Перемещайте ползунок времени. Маркер P показывает восстановленный контакт для ближайшего кадра.",
+    basis: "Модель строит выпуклую оболочку шара радиуса R и внешних точек, которые не касаются плоскости при заданном движении. Это один из возможных вариантов формы. Движение задано кинематически.",
+    check: "Проверка по формуле", unitArc: "Дуга радиуса 1 м",
     input: "Заданный след", draw: "Поле для рисования следа", hint: "Нарисуйте открытый или замкнутый след одним штрихом либо выберите пример.",
     arc: "Дуга E10", "s-bend": "S-образный след", clear: "Очистить",
     radius: "Радиус тела, м", quality: "Детализация", compact: "Компактная", full: "Полная",
@@ -38,6 +42,10 @@ const copy = {
     },
   },
   uk: {
+    line: "Пряма", steps: "Розрахунок для точки P", path: "Шлях", angle: "Накопичений кут", rate: "Кутова швидкість",
+    guide: "Пересувайте повзунок часу. Маркер P показує відновлений контакт для найближчого кадру.",
+    basis: "Модель будує опуклу оболонку кулі радіуса R і зовнішніх точок, які не торкаються площини під час заданого руху. Це один із можливих варіантів форми. Рух задано кінематично.",
+    check: "Перевірка за формулою", unitArc: "Дуга радіуса 1 м",
     input: "Заданий слід", draw: "Поле для малювання сліду", hint: "Намалюйте відкритий або замкнутий слід одним штрихом чи виберіть приклад.",
     arc: "Дуга E10", "s-bend": "S-подібний слід", clear: "Очистити",
     radius: "Радіус тіла, м", quality: "Деталізація", compact: "Компактна", full: "Повна",
@@ -116,7 +124,9 @@ export default function RollingLab({ language }: { language: Language }) {
 
   const points = useMemo(() => input.trace.kind === "preset" ? rollingPreset(input.trace.preset) : input.trace.points, [input.trace]);
   const clock = useMemo(() => new Intl.NumberFormat(language, { maximumFractionDigits: 2 }), [language]);
-  const source = input.trace.kind === "preset" ? input.trace.preset : "stroke";
+  const isLine = points.length === 2 && points[0][0] === -1 && points[0][1] === 0
+    && points[1][0] === 1 && points[1][1] === 0;
+  const source = input.trace.kind === "preset" ? input.trace.preset : isLine ? "line" : "stroke";
   const duration = run ? run.poses.at(-1)!.s / speed : 0;
   const index = run ? nearestPose(run, position) : 0;
   const move = useCallback((fraction: number) => {
@@ -258,6 +268,9 @@ export default function RollingLab({ language }: { language: Language }) {
 
   const number = (value: number) => formatEngineeringNumber(value, language, { zeroTolerance: 1e-12, maximumFractionDigits: 6 });
   const timeLabel = `${clock.format(position * duration)} / ${clock.format(duration)} ${t.seconds}`;
+  const s = run?.poses[index].s ?? 0;
+  const radius = input.radius;
+  const pair = ([x, y]: Point2) => `(${number(x)}; ${number(y)})`;
   const triangles = run ? run.mesh.triangles.length / 3 : 0;
   const phaseLabel = progress ? t[progress.phase] : "";
   return <div className="rolling-lab" data-rolling-lab data-ready={ready} data-position={position} data-source={source}>
@@ -265,6 +278,8 @@ export default function RollingLab({ language }: { language: Language }) {
       <h2>{t.input}</h2>
       <p className="rolling-hint">{t.hint}</p>
       <div className="rolling-actions">
+        <button type="button" data-rolling-preset="line" aria-pressed={isLine}
+          onClick={() => update({ ...input, trace: { kind: "stroke", points: [[-1, 0], [1, 0]] } })}>{t.line}</button>
         {(["arc", "s-bend"] as const).map(preset => <button key={preset} type="button" data-rolling-preset={preset}
           aria-pressed={source === preset} onClick={() => update({ ...input, trace: { kind: "preset", preset } })}>
           {t[preset]}
@@ -334,6 +349,23 @@ export default function RollingLab({ language }: { language: Language }) {
       data-poses={run.poses.length} data-worker-ms={run.workerMs} data-shape-volume={run.meshVolumeM3}
       data-trace-method={run.traceMetrics?.method} data-fit-error={run.traceMetrics?.maxDeviation}
       data-fit-length={run.traceMetrics?.length} data-fit-arcs={run.traceMetrics?.arcCount}>
+      <h2>{t.steps}</h2>
+      <p className="rolling-hint">{t.guide}</p>
+      <RollingComparison run={run} index={index} labels={t} />
+      <ol className="rolling-steps" data-rolling-steps>
+        <li>R = {number(radius)} м · v = {number(speed)} м/с · t ≈ {number(s / speed)} с · L ≈ {number(run.poses.at(-1)!.s)} м</li>
+        <li>{t.path} s = vt ≈ {number(speed)} × {number(s / speed)} ≈ {number(s)} м</li>
+        <li>{t.rate} ω = v/R = {number(speed)} / {number(radius)} ≈ {number(speed / radius)} рад/с</li>
+        <li>{t.angle} φ = s/R ≈ {number(s)} / {number(radius)} ≈ {number(s / radius)} рад</li>
+        {isLine && <li>{t.check} (м) · (s − 1; 0) ≈ {pair([s - 1, 0])}</li>}
+        {source === "arc" && <li>{t.unitArc} · α = s / (1 м) ≈ {number(s)} рад<br />
+          (sin α; 1 − cos α) ≈ {pair([Math.sin(s), 1 - Math.cos(s)])} м</li>}
+        <li><strong>P ≈ {pair(run.contacts[index])} м</strong> · {t.target} Q ≈ {pair(run.target[index])} м</li>
+        <li>Δ = |P − Q| ≈ {number(Math.hypot(
+          run.contacts[index][0] - run.target[index][0], run.contacts[index][1] - run.target[index][1],
+        ))} м</li>
+      </ol>
+      <p className="rolling-hint">{t.basis}</p>
       <h2>{t.results}</h2>
       <dl className="rolling-metrics">
         <div><dt>{t.traceError}</dt><dd>{number(run.verification.maxTraceOverRadius)}</dd></div>
@@ -349,7 +381,6 @@ export default function RollingLab({ language }: { language: Language }) {
           {run.traceMetrics.closed && <div><dt>{t.seam}</dt><dd>{number(run.traceMetrics.seamAngle)}</dd></div>}
         </>}
       </dl>
-      <RollingComparison run={run} index={index} labels={t} />
       <p className="rolling-hint">{t.model}</p>
     </section>}
   </div>;

@@ -84,6 +84,8 @@
 .rolling-progress { display: grid; gap: .28rem; color: var(--muted); font-size: .86rem; }
 .rolling-progress progress { width: 100%; accent-color: #16557a; }
 .rolling-error { margin: 0; padding: .55rem .75rem; border-inline-start: 3px solid #b54a13; border-radius: .3rem; background: color-mix(in srgb, #b54a13 10%, var(--surface-elevated)); line-height: 1.45; }
+.rolling-steps { margin: 0; padding-inline-start: 1.5rem; line-height: 1.55; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rolling-steps li + li { margin-top: .35rem; }
 .rolling-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .45rem; margin: 0; }
 .rolling-metrics div { min-width: 0; padding: .6rem; border-radius: .5rem; background: var(--surface-canvas); }
 .rolling-metrics dt { color: var(--muted); font-size: .75rem; line-height: 1.35; overflow-wrap: anywhere; }

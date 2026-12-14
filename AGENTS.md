@@ -55,7 +55,7 @@ workflow и правила качества наследуются и здесь
   key и проверкой обновления установленного клиента.
 - Публичный Jitsi — только MVP без собственного контроля доступа.
 - Платежи не реализуются до закрытия предусловий feature-SPEC и security review.
-- Production URL, merge, push, PR и deploy требуют явного решения пользователя.
+- По умолчанию вся разработка идёт только в Staging. Для всех Skills, Harness, МДП и «разверни» обязателен [SF-01…04](specs/features/pre-deploy-quality-gates.spec.md). Merge и публикация независимы. Даже после полной приёмки Production и его зеркала требуют отдельного явного разрешения владельца на конкретный SHA. Push, PR и merge сохраняют собственные правила разрешения.
 - Backend workflow наследует `~/.codex/rules/backend-dx.md`; project-specific
   commands, profiles и evidence находятся в `docs/project-context.md`.
 

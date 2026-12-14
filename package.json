@@ -7,8 +7,10 @@
     "scripts": {
         "dev": "astro dev",
         "build": "node scripts/build-site.mjs --education",
+        "build:staging": "node scripts/build-site.mjs --education --staging",
         "wasm:build": "node scripts/transient-wasm.mjs build",
         "wasm:check": "node scripts/transient-wasm.mjs check",
+        "check:staging": "node scripts/check-staging.mjs",
         "check:base-path": "node scripts/check-base-path.mjs",
         "preview": "astro preview",
         "lint": "eslint .",

@@ -821,6 +821,10 @@ Manifest использует scope-relative URL, а worker выводит offli
 из `self.registration.scope`. Регистрация получает base-aware script URL и
 scope из `BaseLayout`, поэтому PWA не выходит за project-site prefix.
 
+## Staging First · ET-SF-01
+
+Сборка education на основе Astro общая. [Реестр](../scripts/accepted-routes.json) задаёт разрешённые пары, исключения RU и закрытые пути. В кандидате запрещённые пути блокируют сборку при утечке, получают 404 на edge и исключены из PWA education-v2. В Staging те же исходники и закрытые страницы идут в .staging-dist, минуя интеграцию выпуска Pages. Выделенный Worker запускается до выдачи файлов. Вызовов к backend Production и общих данных нет. Новых миграций нет.
+
 ## Публичный домен и технические зеркала
 
 [ET-SEO](../specs/features/search-indexing.spec.md) разрешает индексацию на
@@ -840,19 +844,18 @@ Deployment boundary:
 
 ```text
 GitHub repository
-  → push в main
+  → workflow_dispatch владельца для принятого SHA main
   → GitHub Actions
   → pnpm install --frozen-lockfile
   → pnpm run verify:full
   → full root-artifact E2E
   → production build + project-base smoke
-  → checked dist/
-  → Pages artifact hand-off
+  → checked dist/ + сравнение SHA-256 после сборки Staging
+  → Pages artifact hand-off + подтверждение владельцем
   → GitHub Pages
 ```
 
-Production URL — `https://zabulaaleksey.github.io/electro-tutor/`. Cloudflare,
-Wrangler/Cloudflare тогда не входили в этот GitHub Pages profile; текущий static RUN5 target описан выше, actual hosted/private state проверяется отдельно.
+Этот workflow относится к зеркалу GitHub Pages. Production на electrotutor.org обслуживается отдельно через Cloudflare Pages без автоматического развёртывания из main.
 
 ## Переходный lesson seam
 

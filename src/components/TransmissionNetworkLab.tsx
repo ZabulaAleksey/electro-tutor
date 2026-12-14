@@ -640,7 +640,8 @@ export default function TransmissionNetworkLab({language}:{language:Language}){
     <p>{ru?"Напряжение U = U⁺ + U⁻, ток I = (U⁺ − U⁻) / Z₀. При согласованной нагрузке отражённая волна отсутствует."
      :"Напруга U = U⁺ + U⁻, струм I = (U⁺ − U⁻) / Z₀. За узгодженого навантаження відбита хвиля відсутня."}</p>
    </details>
-   <div className="network-workbench-links"><small>{ru?"MCP — скоро":"MCP — незабаром"}</small>
+   <div className="network-workbench-links">{(import.meta.env.PUBLIC_EDUCATION_MODE !== "true" || import.meta.env.PUBLIC_STAGING === "true") &&
+     <small>{ru?"MCP — скоро":"MCP — незабаром"}</small>}
     {empty&&<small>{ru?"Добавьте линию":"Додайте лінію"}</small>}
     {busy&&!empty&&<><progress max={1} value={progress} aria-label={ru?"Прогресс расчёта":"Хід розрахунку"}/><button type="button" onClick={cancelCalculation}>{ru?"Отменить расчёт":"Скасувати розрахунок"}</button></>}
     {!busy&&error&&!empty&&<button type="button" onClick={()=>setRetry(value=>value+1)}>{ru?"Повторить расчёт":"Повторити розрахунок"}</button>}</div>

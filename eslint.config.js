@@ -11,6 +11,8 @@ export default defineConfig(
       '.astro/**',
       'blob-report/**',
       'dist/**',
+      '.staging-dist/**',
+      '.wrangler/**',
       'android/build/**',
       '.cargo-home/**',
       '.tools/**',

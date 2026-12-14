@@ -10,6 +10,7 @@ const requiredRuns = [
   "pnpm exec playwright install --with-deps chromium",
   "pnpm run verify:full -- --skip-install",
   'SITE_URL=https://electrotutor.org BASE_PATH=/ BUILD_OUTPUT_DIR="$RUNNER_TEMP/electrotutor-production-seo" pnpm run build',
+  "pnpm check:staging",
 ];
 const requiredActions = [
   "actions/checkout",
@@ -60,10 +61,11 @@ export function validatePagesWorkflow(source, fullVerificationSteps = fullVerify
   assert(verify, "Workflow must define a verify job.");
   assert(deploy, "Workflow must define a deploy job.");
   assert(deploy.needs === "verify", "Deploy must depend directly on verify.");
-  assert(
-    verify.if === "github.ref == 'refs/heads/main'" && deploy.if === "github.ref == 'refs/heads/main'",
-    "Manual and automatic publication must be restricted to main.",
-  );
+  const manual = "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && inputs.accepted_sha == github.sha";
+  assert(Object.keys(workflow.on ?? {}).join() === "workflow_dispatch"
+    && workflow.on.workflow_dispatch?.inputs?.accepted_sha?.required === true
+    && verify.if === manual && deploy.if === manual && deploy.environment?.name === "github-pages",
+    "Only manual publication by the owner for the accepted main SHA is allowed.");
   assert(workflow?.concurrency?.["cancel-in-progress"] === true, "Stale runs must be cancelled.");
   assert(workflow.permissions == null, "Permissions must be scoped to individual jobs.");
   assert(verify.permissions?.contents === "read", "Verify must have contents: read.");
@@ -97,6 +99,7 @@ export function validatePagesWorkflow(source, fullVerificationSteps = fullVerify
   const verificationIndex = verifySteps.findIndex(
     (step) => step.run === "pnpm run verify:full -- --skip-install",
   );
+  assert(uploadIndex > verifySteps.findIndex(step => step.run === "pnpm check:staging"), "Isolation must precede upload.");
   assert(uploadIndex > verificationIndex, "Pages artifact must be uploaded only after full verification.");
   assert(verifySteps[uploadIndex]?.with?.path === "./dist", "Only dist must be uploaded.");
   assert(

@@ -23,7 +23,7 @@ export const searchRedirectTargets = new Map([
 ]);
 
 export function isSearchPage(path, restrictedPaths = []) {
-  return /^\/(?:ru|uk)\//.test(path)
+  return /^\/(?:ru|uk|en)\//.test(path)
     && !searchRedirectTargets.has(path.slice(3))
     && !restrictedPaths.some(route => path === route || path.startsWith(route + "/"));
 }

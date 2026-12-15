@@ -1,4 +1,4 @@
-import type { Language } from "./types";
+import type { LocaleCode } from "./types";
 
 export const SITE_BASE_PATH = import.meta.env.BASE_URL;
 
@@ -9,7 +9,7 @@ export function withBasePath(path: string, basePath = SITE_BASE_PATH): string {
 }
 
 export function localePath(
-  language: Language,
+  language: LocaleCode,
   semanticPath = "/",
   basePath = SITE_BASE_PATH,
 ): string {

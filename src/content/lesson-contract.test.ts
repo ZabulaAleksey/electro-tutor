@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -25,6 +25,7 @@ function parseLesson(filePath: string): LessonContractEntry {
 }
 
 function lessonFiles(directory: string): string[] {
+  if (!existsSync(directory)) return [];
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
@@ -49,10 +50,10 @@ function lesson(overrides: Partial<LessonContractEntry> = {}): LessonContractEnt
 }
 
 describe("lesson content contract", () => {
-  it("accepts the actual RU/UK lesson collection", () => {
+  it("keeps retired textbook files out of the lesson collection", () => {
     const entries = lessonFiles(lessonsDirectory).map(parseLesson);
 
-    expect(entries.length).toBeGreaterThan(0);
+    expect(entries).toEqual([]);
     expect(() => validateLessonContracts(entries)).not.toThrow();
   });
 

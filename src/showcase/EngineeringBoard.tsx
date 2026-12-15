@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { downloadSvg } from "../engineering/exportSvg";
 import { svgPoint, usePointerStroke } from "../engineering/usePointerStroke";
 import { useLocalZoom } from "../engineering/useLocalZoom";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 import "./EngineeringBoard.css";
 import { MAX_POINTS_TEXT, MAX_STROKES, parseStrokes, serializeStrokes } from "./EngineeringBoardModel";
 import { createEraserSession, erasePolylineSegmentsWithSession, MAX_ERASER_PATH_POINTS, type EraserPoint } from "./EngineeringBoardEraser";
@@ -15,7 +15,7 @@ function readStrokes(): { strokes: Stroke[]; error?: string } {
 }
 const copy = (items: Stroke[]) => items.map((item) => ({ ...item }));
 
-export default function EngineeringBoard({ language, standalone = false }: { language: Language; standalone?: boolean }) {
+export default function EngineeringBoard({ language, standalone = false }: { language: LocaleCode; standalone?: boolean }) {
   const ru = language === "ru";
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [eraser, setEraser] = useState(false);
@@ -46,17 +46,18 @@ export default function EngineeringBoard({ language, standalone = false }: { lan
   useEffect(() => { eraserRadiusRef.current = eraserRadius; }, [eraserRadius]);
   useEffect(() => () => { cancelAnimationFrame(eraserFrame.current); }, []);
 
-  const storageError = useCallback((message: string) => ru ? message : "Не вдалося відновити локальну дошку: дані пошкоджені або перевищують ліміт.", [ru]);
-  useEffect(() => { const result = readStrokes(); const saved = result.strokes; setStrokes(saved); lastSaved.current = JSON.stringify(saved); nextId.current = Math.max(0, ...saved.map((s) => s.id)); if (result.error) setNotice(storageError(result.error)); setReady(true); }, [storageError]);
+  const storageError = useCallback((message: string) => language === "en" ? "Could not restore the board. Local data is invalid or too large." : ru ? message : "Не вдалося відновити локальну дошку: дані пошкоджені або перевищують ліміт.", [ru, language]);
+  const restored = useRef(false);
+  useEffect(() => { if (restored.current) return; restored.current = true; const result = readStrokes(); const saved = result.strokes; setStrokes(saved); lastSaved.current = JSON.stringify(saved); nextId.current = Math.max(0, ...saved.map((s) => s.id)); if (result.error) setNotice(storageError(result.error)); setReady(true); }, [storageError]);
   useEffect(() => { setDirty(JSON.stringify(strokes) !== lastSaved.current); }, [strokes]);
   const toPoint = (event: Pick<PointerEvent, "clientX" | "clientY">) => {
     const point = svgRef.current ? svgPoint(svgRef.current, event.clientX, event.clientY) : { x: 0, y: 0 };
     return { x: Math.max(0, Math.min(1000, (point.x - pan.x) / zoom)), y: Math.max(0, Math.min(420, (point.y - pan.y) / zoom)) };
   };
   const commit = (points: { x: number; y: number }[]) => {
-    if (strokes.length >= MAX_STROKES) { setNotice(ru ? "Достигнут лимит штрихов; сохранённые данные не изменены." : "Досягнуто ліміт штрихів; збережені дані не змінено."); return; }
+    if (strokes.length >= MAX_STROKES) { setNotice(language === "en" ? "Stroke limit reached. Saved data is unchanged." : ru ? "Достигнут лимит штрихов; сохранённые данные не изменены." : "Досягнуто ліміт штрихів; збережені дані не змінено."); return; }
     const next = { id: ++nextId.current, points: points.map((p) => `${Math.round(p.x * 100) / 100},${Math.round(p.y * 100) / 100}`).join(" ") };
-    if (next.points.length > MAX_POINTS_TEXT) { setNotice(ru ? "Штрих слишком длинный; сохранённые данные не изменены." : "Штрих занадто довгий; збережені дані не змінено."); return; }
+    if (next.points.length > MAX_POINTS_TEXT) { setNotice(language === "en" ? "Stroke too long. Saved data is unchanged." : ru ? "Штрих слишком длинный; сохранённые данные не изменены." : "Штрих занадто довгий; збережені дані не змінено."); return; }
     setUndo((stack) => [...stack.slice(-49), copy(strokes)]); setRedo([]); setStrokes((items) => [...items, next]);
   };
   const handlers = usePointerStroke({ svgRef, previewRef, toPoint, onCommit: commit, onStart: () => { drawing.current = true; setDraftActive(true); }, onFinish: () => { drawing.current = false; setDraftActive(false); }, enabled: ready && !eraser });
@@ -80,7 +81,7 @@ export default function EngineeringBoard({ language, standalone = false }: { lan
     if (last && Math.hypot(point.x - last.x, point.y - last.y) <= 0.25) return;
     if (eraserPath.current.length >= MAX_ERASER_PATH_POINTS) {
       eraserBudgetExceeded.current = true;
-      setNotice(ru ? "Ластик слишком длинный; данные не изменены." : "Гумка надто довга; дані не змінено.");
+      setNotice(language === "en" ? "Eraser path too long. No changes made." : ru ? "Ластик слишком длинный; данные не изменены." : "Гумка надто довга; дані не змінено.");
       clearEraserPreview();
       return;
     }
@@ -93,7 +94,7 @@ export default function EngineeringBoard({ language, standalone = false }: { lan
     if (!path.length || !current.length) return;
     const sessionResult = createEraserSession(path, eraserRadiusRef.current);
     if (sessionResult.budgetExceeded || !sessionResult.session) {
-      if (sessionResult.budgetExceeded) setNotice(ru ? "Ластик слишком длинный или сложный; данные не изменены." : "Гумка надто довга або складна; дані не змінено.");
+      if (sessionResult.budgetExceeded) setNotice(language === "en" ? "Eraser path too long or complex. No changes made." : ru ? "Ластик слишком длинный или сложный; данные не изменены." : "Гумка надто довга або складна; дані не змінено.");
       return;
     }
     const session = sessionResult.session;
@@ -102,12 +103,12 @@ export default function EngineeringBoard({ language, standalone = false }: { lan
     for (const stroke of current) {
       const eraseResult = erasePolylineSegmentsWithSession(stroke.points, session);
       if (eraseResult.budgetExceeded) {
-        setNotice(ru ? "Ластик слишком длинный или сложный; данные не изменены." : "Гумка надто довга або складна; дані не змінено.");
+        setNotice(language === "en" ? "Eraser path too long or complex. No changes made." : ru ? "Ластик слишком длинный или сложный; данные не изменены." : "Гумка надто довга або складна; дані не змінено.");
         return;
       }
       const segments = eraseResult.segments;
       if (segments.some((points) => points.length > MAX_POINTS_TEXT)) {
-        setNotice(ru ? "Штрих слишком длинный; данные не изменены." : "Штрих занадто довгий; дані не змінено.");
+        setNotice(language === "en" ? "Stroke too long. No changes made." : ru ? "Штрих слишком длинный; данные не изменены." : "Штрих занадто довгий; дані не змінено.");
         return;
       }
       segments.forEach((points, index) => {
@@ -115,7 +116,7 @@ export default function EngineeringBoard({ language, standalone = false }: { lan
       });
     }
     if (next.length > MAX_STROKES) {
-      setNotice(ru ? "Достигнут лимит штрихов; данные не изменены." : "Досягнуто ліміт штрихів; дані не змінено.");
+      setNotice(language === "en" ? "Stroke limit reached. No changes made." : ru ? "Достигнут лимит штрихов; данные не изменены." : "Досягнуто ліміт штрихів; дані не змінено.");
       return;
     }
     const changed = next.length !== current.length || next.some((stroke, index) => stroke.id !== current[index]?.id || stroke.points !== current[index]?.points);
@@ -180,7 +181,7 @@ export default function EngineeringBoard({ language, standalone = false }: { lan
     setZoom((current) => { const next = Math.max(.65, Math.min(2.5, current * factor)); const ratio = next / current; setPan((old) => ({ x: point.x - (point.x - old.x) * ratio, y: point.y - (point.y - old.y) * ratio })); return next; });
   });
   const changeZoom = (delta: number) => {if(drawing.current)return;setZoom((value) => Math.max(.65, Math.min(2.5, Math.round((value + delta) * 20) / 20)));};
-  const saveLocal = () => { try { const serialized = serializeStrokes(strokes); localStorage.setItem(STORAGE_KEY, serialized); lastSaved.current = serialized; setDirty(false); setNotice(""); return true; } catch { setNotice(ru ? "Не удалось сохранить доску: недостаточно локального места." : "Не вдалося зберегти дошку: недостатньо локального місця."); return false; } };
+  const saveLocal = () => { try { const serialized = serializeStrokes(strokes); localStorage.setItem(STORAGE_KEY, serialized); lastSaved.current = serialized; setDirty(false); setNotice(""); return true; } catch { setNotice(language === "en" ? "Insufficient local storage to save the board." : ru ? "Не удалось сохранить доску: недостаточно локального места." : "Не вдалося зберегти дошку: недостатньо локального місця."); return false; } };
   const navigationDialog = useUnsavedChanges({ dirty, onSave: saveLocal, language });
   const restoreLocal = () => { const result = readStrokes(); if (result.error) { setNotice(storageError(result.error)); return; } const saved = result.strokes; setStrokes(saved); lastSaved.current = JSON.stringify(saved); setUndo([]); setRedo([]); nextId.current = Math.max(0, ...saved.map((item) => item.id)); setDirty(false); setNotice(""); };
   const saveSvg = () => { if (!saveLocal()) return; if (svgRef.current) downloadSvg(svgRef.current, "electrotutor-board.svg"); };
@@ -189,17 +190,17 @@ export default function EngineeringBoard({ language, standalone = false }: { lan
   const clear = () => { if (!strokes.length) return; setUndo((stack) => [...stack.slice(-49), copy(strokes)]); setRedo([]); setStrokes([]); };
   const transformed = `translate(${pan.x} ${pan.y}) scale(${zoom})`;
   return <section className="engineering-board section" id="engineering-board" aria-labelledby="board-heading" data-board-dirty={dirty ? "true" : "false"} data-board-ready={ready}>
-    <div className="lab-section-title"><div><h2 id="board-heading">{standalone ? (ru ? "Интерактивная доска" : "Інтерактивна дошка") : (ru ? "Инженерная доска" : "Інженерна дошка")}</h2></div><span>{ru ? "Локальная · без синхронизации" : "Локальна · без синхронізації"}</span></div>
-    <div className="board-toolbar" aria-label={ru ? "Инструменты доски" : "Інструменти дошки"}>
-      <button type="button" disabled={draftActive} aria-pressed={!eraser} onClick={() => setEraser(false)}>✎ {ru ? "Перо" : "Перо"}</button><button type="button" disabled={draftActive} aria-pressed={eraser} onClick={() => setEraser(true)}>{ru ? "Ластик" : "Гумка"}</button>
-      {eraser && <label className="board-eraser-control">{ru ? "Радиус" : "Радіус"}<input type="range" min="6" max="48" step="2" value={eraserRadius} disabled={draftActive} aria-label={ru ? "Размер ластика" : "Розмір гумки"} onChange={(event) => setEraserRadius(Number(event.target.value))} /><output>{eraserRadius}</output></label>}
-      <button type="button" disabled={draftActive || !undo.length} onClick={doUndo}>↶ {ru ? "Отменить" : "Скасувати"}</button><button type="button" disabled={draftActive || !redo.length} onClick={doRedo}>↷ {ru ? "Повторить" : "Повторити"}</button><button type="button" disabled={draftActive || !strokes.length} onClick={clear}>{ru ? "Очистить" : "Очистити"}</button><button type="button" disabled={draftActive} onClick={saveLocal}>{ru ? "Сохранить" : "Зберегти"}</button><button type="button" disabled={draftActive} onClick={restoreLocal}>{ru ? "Восстановить" : "Відновити"}</button><button type="button" disabled={draftActive} onClick={saveSvg}>{ru ? "Сохранить SVG" : "Зберегти SVG"} ↓</button>
-      <span className="board-zoom"><button type="button" disabled={draftActive} onClick={() => changeZoom(-.1)} aria-label={ru ? "Уменьшить" : "Зменшити"}>−</button><output>{Math.round(zoom * 100)}%</output><button type="button" disabled={draftActive} onClick={() => changeZoom(.1)} aria-label={ru ? "Увеличить" : "Збільшити"}>+</button><button type="button" disabled={draftActive} onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>{ru ? "Сброс" : "Скинути"}</button></span>
+    <div className="lab-section-title"><div><h2 id="board-heading">{standalone ? (language === "en" ? "Interactive board" : ru ? "Интерактивная доска" : "Інтерактивна дошка") : (language === "en" ? "Engineering board" : ru ? "Инженерная доска" : "Інженерна дошка")}</h2></div><span>{language === "en" ? "Local only · no sync" : ru ? "Локальная · без синхронизации" : "Локальна · без синхронізації"}</span></div>
+    <div className="board-toolbar" aria-label={language === "en" ? "Board tools" : ru ? "Инструменты доски" : "Інструменти дошки"}>
+      <button type="button" disabled={draftActive} aria-pressed={!eraser} onClick={() => setEraser(false)}>✎ {language === "en" ? "Pen" : ru ? "Перо" : "Перо"}</button><button type="button" disabled={draftActive} aria-pressed={eraser} onClick={() => setEraser(true)}>{language === "en" ? "Eraser" : ru ? "Ластик" : "Гумка"}</button>
+      {eraser && <label className="board-eraser-control">{language === "en" ? "Radius" : ru ? "Радиус" : "Радіус"}<input type="range" min="6" max="48" step="2" value={eraserRadius} disabled={draftActive} aria-label={language === "en" ? "Eraser size" : ru ? "Размер ластика" : "Розмір гумки"} onChange={(event) => setEraserRadius(Number(event.target.value))} /><output>{eraserRadius}</output></label>}
+      <button type="button" disabled={draftActive || !undo.length} onClick={doUndo}>↶ {language === "en" ? "Undo" : ru ? "Отменить" : "Скасувати"}</button><button type="button" disabled={draftActive || !redo.length} onClick={doRedo}>↷ {language === "en" ? "Redo" : ru ? "Повторить" : "Повторити"}</button><button type="button" disabled={draftActive || !strokes.length} onClick={clear}>{language === "en" ? "Clear" : ru ? "Очистить" : "Очистити"}</button><button type="button" disabled={draftActive} onClick={saveLocal}>{language === "en" ? "Save" : ru ? "Сохранить" : "Зберегти"}</button><button type="button" disabled={draftActive} onClick={restoreLocal}>{language === "en" ? "Restore" : ru ? "Восстановить" : "Відновити"}</button><button type="button" disabled={draftActive} onClick={saveSvg}>{language === "en" ? "Save SVG" : ru ? "Сохранить SVG" : "Зберегти SVG"} ↓</button>
+      <span className="board-zoom"><button type="button" disabled={draftActive} onClick={() => changeZoom(-.1)} aria-label={language === "en" ? "Zoom out" : ru ? "Уменьшить" : "Зменшити"}>−</button><output>{Math.round(zoom * 100)}%</output><button type="button" disabled={draftActive} onClick={() => changeZoom(.1)} aria-label={language === "en" ? "Zoom in" : ru ? "Увеличить" : "Збільшити"}>+</button><button type="button" disabled={draftActive} onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>{language === "en" ? "Reset" : ru ? "Сброс" : "Скинути"}</button></span>
     </div>
-    <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 420" className="board-canvas" role="img" aria-label={ru ? "Доска для рисования; ластик удаляет часть штриха" : "Дошка для малювання; гумка видаляє частину штриха"} {...(eraser ? eraserHandlers : handlers)}>
+    <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 420" className="board-canvas" role="img" aria-label={language === "en" ? "Drawing board with partial stroke eraser" : ru ? "Доска для рисования; ластик удаляет часть штриха" : "Дошка для малювання; гумка видаляє частину штриха"} {...(eraser ? eraserHandlers : handlers)}>
       <defs><pattern id="board-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0 H0 V20" fill="none" stroke="var(--grid-minor)" /></pattern></defs><rect width="1000" height="420" fill="var(--surface-canvas)" /><rect width="1000" height="420" fill="url(#board-grid)" />
       <g transform={transformed}><polyline ref={previewRef} className="board-preview" fill="none" stroke="var(--violet)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /><polyline ref={eraserPreviewRef} className="board-eraser-preview" fill="none" stroke="var(--orange, #f59e0b)" strokeWidth={eraserRadius * 2} strokeLinecap="round" strokeLinejoin="round" />{strokes.map((stroke) => <polyline key={stroke.id} data-board-stroke={stroke.id} points={stroke.points} fill="none" stroke="var(--violet)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: "none" }} />)}</g>
-    </svg><small>{notice || (ready ? (ru ? "Рисуйте поверх примера. Ластик удаляет часть штриха; Ctrl + колесо меняет масштаб." : "Малюйте поверх прикладу. Гумка видаляє частину штриха; Ctrl + колесо змінює масштаб.") : (ru ? "Восстановление локальной доски…" : "Відновлення локальної дошки…"))}</small>
+    </svg><small>{notice || (ready ? (language === "en" ? "Draw with the pen or erase part of a stroke. Use Ctrl and the mouse wheel to zoom." : ru ? "Рисуйте поверх примера. Ластик удаляет часть штриха; Ctrl + колесо меняет масштаб." : "Малюйте поверх прикладу. Гумка видаляє частину штриха; Ctrl + колесо змінює масштаб.") : (language === "en" ? "Restoring local board…" : ru ? "Восстановление локальной доски…" : "Відновлення локальної дошки…"))}</small>
     {navigationDialog}
   </section>;
 }

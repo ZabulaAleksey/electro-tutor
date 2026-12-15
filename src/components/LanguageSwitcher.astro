@@ -1,9 +1,9 @@
 ---
-import type { Language } from "../types";
-import { getLocale, SUPPORTED_LANGUAGES } from "../i18n";
+import type { LocaleCode } from "../types";
+import { getLocale, PUBLIC_LANGUAGES } from "../i18n";
 import { localePath } from "../site-path";
-const { language, alternatePath = "/" } = Astro.props as { language: Language; alternatePath?: string };
-const labels = { ru: "Русский", uk: "Українська" };
+const { language, languages = PUBLIC_LANGUAGES, alternatePath = "/" } = Astro.props as { language: LocaleCode; languages?: readonly LocaleCode[]; alternatePath?: string };
+const labels = { ru: "Русский", uk: "Українська", en: "English" };
 const label = getLocale(language).actions.chooseLanguage;
 ---
 <div class="language-switcher" data-language-switcher>
@@ -15,7 +15,7 @@ const label = getLocale(language).actions.chooseLanguage;
     </svg>
   </button>
   <div class="language-switcher__menu" id="electrotutor-language-menu" role="menu" aria-label={label} hidden>
-    {SUPPORTED_LANGUAGES.map(value => <a role="menuitemradio" tabindex="-1"
+    {languages.map(value => <a role="menuitemradio" tabindex="-1"
       aria-checked={value === language ? "true" : "false"}
       class:list={{ "language-switcher__option": true, "is-active": value === language }}
       href={localePath(value, alternatePath)} lang={value} data-language-option={value}

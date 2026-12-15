@@ -1,10 +1,12 @@
+import en from "./en.json";
 import ru from "./ru.json";
 import uk from "./uk.json";
-import type { Language } from "../types";
+import type { LocaleCode, Language } from "../types";
 
 export const SUPPORTED_LANGUAGES = ["ru", "uk"] as const satisfies readonly Language[];
 export const DEFAULT_LANGUAGE: Language = "ru";
-export const localeCatalogs = { ru, uk } as const;
+export const PUBLIC_LANGUAGES = [...SUPPORTED_LANGUAGES, "en"] as const;
+export const localeCatalogs = { ru, uk, en } as const;
 
 export type LocaleCatalog = typeof ru;
 
@@ -16,7 +18,7 @@ export function normalizeLanguage(value: unknown): Language {
   return isLanguage(value) ? value : DEFAULT_LANGUAGE;
 }
 
-export function getLocale(language: Language): LocaleCatalog {
+export function getLocale(language: LocaleCode): LocaleCatalog {
   return localeCatalogs[language];
 }
 

@@ -6,7 +6,7 @@ import {
   STAR_PRESETS, type Phase, type StarParameters,
 } from "../models/star-neutral";
 import { getLocale } from "../i18n";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 import { ImpedancePlane, StarVectorDiagram } from "./StarNeutralPlots";
 import "./StarNeutralLab.css";
 
@@ -59,6 +59,11 @@ function ImpedanceFields({ label, value, onChange, copy, disabled = false }: {
 }
 
 const diagnostics = {
+  en: {
+    inconsistent: "Ideal connections impose conflicting node potentials. No solution exists.",
+    indeterminate: "Multiple solutions exist. Only uniquely determined values are shown.",
+    unstable: "The system is nearly singular. Calculated currents or voltages may be inaccurate.",
+  },
   ru: {
     inconsistent: "Идеальные соединения задают разные потенциалы одному узлу. Решения нет.",
     indeterminate: "У схемы несколько решений. Показаны однозначно определяемые величины.",
@@ -71,12 +76,12 @@ const diagnostics = {
   },
 } as const;
 
-function rectangularText(value: Complex, language: Language) {
+function rectangularText(value: Complex, language: LocaleCode) {
   const display = (number: number) => formatEngineeringNumber(number, language);
   return `${display(value.re)} ${value.im < 0 ? "−" : "+"} j${display(Math.abs(value.im))}`;
 }
 
-function ComplexReadout({ label, value, unit, language }: { label: ReactNode; value?: Complex; unit: string; language: Language }) {
+function ComplexReadout({ label, value, unit, language }: { label: ReactNode; value?: Complex; unit: string; language: LocaleCode }) {
   if (!value) return <tr><th scope="row">{label}</th><td>—</td><td>—</td></tr>;
   const display = (number: number) => formatEngineeringNumber(number, language);
   const polar = rectangularToPolar(value);
@@ -85,9 +90,9 @@ function ComplexReadout({ label, value, unit, language }: { label: ReactNode; va
     <td>{rectangularText(value, language)} {unit}</td></tr>;
 }
 
-function StarSchematic({ language, parameters }: { language: Language; parameters: StarParameters }) {
+function StarSchematic({ language, parameters }: { language: LocaleCode; parameters: StarParameters }) {
   const ru = language === "ru";
-  const title = ru ? "Схема несимметричной звезды" : "Схема несиметричної зірки";
+  const title = language === "en" ? "Unbalanced star circuit" : ru ? "Схема несимметричной звезды" : "Схема несиметричної зірки";
   const connected = parameters.mode !== "open";
   const neutral = parameters.mode === "ideal" ? { re: 0, im: 0 } : parameters.neutral;
   const isWire = (value: Complex) => value.re === 0 && value.im === 0;
@@ -131,7 +136,7 @@ function StarSchematic({ language, parameters }: { language: Language; parameter
   </section>;
 }
 
-export default function StarNeutralLab({ language }: { language: Language }) {
+export default function StarNeutralLab({ language }: { language: LocaleCode }) {
   const [ready,setReady] = useState(false);
   const ru=language==="ru",t=(r:string,u:string)=>ru?r:u;
   const initialParameters = useRef<StarParameters>(STAR_PRESETS.open);
@@ -187,7 +192,7 @@ export default function StarNeutralLab({ language }: { language: Language }) {
       <h2>{copy.source}</h2>
       <label><input type="checkbox" checked={!!source} onChange={event=>setParameters({...parameters,source:event.target.checked?
         {A:{magnitude:parameters.uPhase,angle:0},B:{magnitude:parameters.uPhase,angle:-120},C:{magnitude:parameters.uPhase,angle:120}}:undefined})}/>
-        {t("Независимые фазоры источника","Незалежні фазори джерела")}</label>
+        {language === "en" ? "Independent source phasors" : t("Независимые фазоры источника","Незалежні фазори джерела")}</label>
       {source?<div className="star-source-fields">{PHASES.map(phase=><div key={phase} className="star-field-row">
         <NumberField label={`|U${phase}|, V`} value={source[phase].magnitude} min={0} max={MAX_INPUT} onChange={value=>updateSource(phase,"magnitude",value)}/>
         <NumberField label={`φ${phase}, °`} value={source[phase].angle} min={-180} max={180} onChange={value=>updateSource(phase,"angle",value)}/>

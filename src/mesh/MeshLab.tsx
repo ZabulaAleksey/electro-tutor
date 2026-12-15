@@ -7,9 +7,8 @@ import MeshLabScheme from "./MeshLabScheme";
 import { copy, errors } from "./ru";
 import { formatMeshReading, makeDraft, meshLatex, parameterKeys, parameters, parseValue, unitFor } from "./presentation";
 import "./mesh-lab.css";
-const base = "/topics/dc/mesh-current-method/";
 function meshLabOwnsPath(pathname: string, ownerPath: string) { return pathname === ownerPath; }
-export default function MeshLab({catalogReturn=false,persistContext=false,showMaterialLinks=true,ownerPath=localePath("ru", `${base}lab/`)}: {catalogReturn?:boolean;persistContext?:boolean;showMaterialLinks?:boolean;ownerPath?:string}) {
+export default function MeshLab({catalogReturn=false,persistContext=false,ownerPath=localePath("ru", "/interactive/mesh-current/")}: {catalogReturn?:boolean;persistContext?:boolean;ownerPath?:string}) {
   const [example, setExample] = useState<MeshExample>(1), [draft, setDraft] = useState(makeDraft(meshPreset(1))), [active, setActive] = useState("R1"), [loop, setLoop] = useState(1), [ready, setReady] = useState(false), [unknown, setUnknown] = useState(false);
   useEffect(() => {
     const current = new URL(location.href);
@@ -30,7 +29,6 @@ export default function MeshLab({catalogReturn=false,persistContext=false,showMa
   const reset = () => { setDraft(makeDraft(meshPreset(example))); setActive("R1"); setLoop(1); };
   const reading = (v: number | undefined, unit: string) => v === undefined ? "—" : `${formatMeshReading(v)} ${unit}`;
   return <div className="mesh-lab" data-ready={ready}>
-    {showMaterialLinks && <nav className="mesh-lab-links" aria-label={copy.navigation}><a href={localePath("ru", base)}>{copy.textbook}</a><a href={`${localePath("ru", `${base}examples/`)}#example-${example}`}>{copy.examples}</a></nav>}
     <header className={catalogReturn ? "laboratory-intro" : undefined}>
       {catalogReturn && <a className="mesh-catalog-return" href={localePath("ru", "/interactive/")}>← Лаборатории</a>}
       <h1 tabIndex={persistContext ? -1 : undefined}>{copy.title}</h1>
@@ -52,7 +50,7 @@ export default function MeshLab({catalogReturn=false,persistContext=false,showMa
           <div className="mesh-summary"><span>{copy.balance}</span><strong data-testid="power-summary">{reading(ok?.generated, "W")} / {reading(ok?.absorbed, "W")}</strong><span>{copy.residual}</span><strong data-testid="residual-summary">{reading(ok ? ok.residuals.kcl : undefined, "A")} / {reading(ok?.residuals.kvl, "V")} / {reading(ok?.residuals.power, "W")}</strong>{example === 4 && <span>{copy.constraint}: <strong>{reading(ok?.residuals.constraint, "A")}</strong></span>}</div>
         </div>
       </div>
-      <p className="mesh-direction-note">{ok?.branch.some(v => v < 0) ? copy.negative : copy.positive} <a href={`${localePath("ru", `${base}examples/`)}#example-${example}`}>{copy.original} №{example} ↗</a></p>
+      <p className="mesh-direction-note">{ok?.branch.some(v => v < 0) ? copy.negative : copy.positive}</p>
     </section>
     <p id="mesh-input-hint" className="mesh-input-hint">{copy.inputHint}</p>
     {!ready && <p className="mesh-nojs">{copy.noJS}</p>}

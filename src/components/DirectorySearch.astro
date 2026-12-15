@@ -1,9 +1,9 @@
 ---
 import { navigationCopy } from "../learning/navigation-copy";
-import type { Language } from "../types";
-interface Props { language: Language; topics?: boolean; categories?: readonly { id: string; label: string }[] }
+import type { LocaleCode } from "../types";
+interface Props { language: LocaleCode; topics?: boolean; categories?: readonly { id: string; label: string }[] }
 const { language, topics = false, categories } = Astro.props;
-const copy = navigationCopy[language];
+const copy = language === "en" ? { search: "Search laboratories", noResults: "No matches. Try a different query or subject." } : navigationCopy[language];
 const search = topics ? (language === "ru" ? "Поиск по темам" : "Пошук за темами") : copy.search;
 ---
 <div class="directory-filters">
@@ -12,9 +12,9 @@ const search = topics ? (language === "ru" ? "Поиск по темам" : "П�
     <input type="search" maxlength="120" data-directory-search />
   </label>
   {categories && <label class="directory-category" hidden>
-    <span>{language === "ru" ? "Направление" : "Напрям"}</span>
+    <span>{language === "en" ? "Subject" : language === "ru" ? "Направление" : "Напрям"}</span>
     <select data-directory-category-filter>
-      <option value="all">{language === "ru" ? "Все направления" : "Усі напрями"}</option>
+      <option value="all">{language === "en" ? "All subjects" : language === "ru" ? "Все направления" : "Усі напрями"}</option>
       {categories.map(({ id, label }) => <option value={id}>{label}</option>)}
     </select>
   </label>}

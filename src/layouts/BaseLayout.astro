@@ -5,8 +5,8 @@ import "../pwa.css";
 import "../landing.css";
 import "../engineering/theme.css";
 import "../reference-ui.css";
-import type { Language } from "../types";
-import { getLocale, getOtherLanguage } from "../i18n";
+import type { LocaleCode } from "../types";
+import { getLocale, PUBLIC_LANGUAGES, SUPPORTED_LANGUAGES } from "../i18n";
 import { localePath, SITE_BASE_PATH, withBasePath } from "../site-path";
 import { ClientRouter } from "astro:transitions";
 import "../content-directory.css";
@@ -14,20 +14,21 @@ import ThemeBootstrap from "../components/ThemeBootstrap.astro";
 import ThemeToggle from "../components/ThemeToggle.astro";
 import { themeConfiguration } from "../theme-configuration.mjs";
 import LanguageSwitcher from "../components/LanguageSwitcher.astro";
+import routes from "../../scripts/accepted-routes.json";
 import { learningSections } from "../learning/section-routes";
 import { canonicalSearchUrl, isSearchPage, searchNoindex } from "../../scripts/search-policy.mjs";
 
 interface Props {
-  title: string; description: string; language: Language;
+  title: string; description: string; language: LocaleCode;
   active?: "home" | "topics" | "solutions" | "interactive" | "tools" | "engineering-board" | "board" | "classroom" | "services" | "my-services" | "contacts" | "account";
   alternatePath?: string; keywords?: string[]; hasTranslation?: boolean; noindex?: boolean;
 }
 const { title, description, language, active = "home", alternatePath = "/", keywords = [], hasTranslation = true, noindex = false } = Astro.props;
 const copy = getLocale(language);
-const otherLanguage = getOtherLanguage(language);
+const english = routes.paired.includes(alternatePath) || alternatePath === "/classroom/";
+const languages = hasTranslation ? (english ? PUBLIC_LANGUAGES : SUPPORTED_LANGUAGES) : [language];
 const canonical = canonicalSearchUrl(localePath(language, alternatePath, "/"));
-const alternate = canonicalSearchUrl(localePath(otherLanguage, alternatePath, "/"));
-const defaultAlternate = canonicalSearchUrl(localePath("ru", alternatePath, "/"));
+const defaultAlternate = canonicalSearchUrl(localePath(english ? "en" : "ru", alternatePath, "/"));
 const indexable = import.meta.env.PUBLIC_SEARCH_INDEXABLE === "true" && !noindex && isSearchPage(canonical.pathname);
 const manifestPath = withBasePath("/manifest.webmanifest");
 const iconPath = withBasePath("/icons/potential.svg");
@@ -38,22 +39,25 @@ const education = import.meta.env.PUBLIC_EDUCATION_MODE === "true";
 const publicApiOrigin = import.meta.env.PUBLIC_API_ORIGIN || "";
 const activeSection = ["tools", "engineering-board"].includes(active) ? "interactive" : active;
 const primaryLinks = [
-  learningSections[2],
-  { id: "board", path: "/board/", label: { ru: "Интерактивная доска", uk: "Інтерактивна дошка" } },
+  learningSections[0],
+  { id: "board", path: "/board/", label: { ru: "Интерактивная доска", uk: "Інтерактивна дошка", en: "Interactive board" } },
 ];
 const footerLinks = [
-  ...(import.meta.env.PUBLIC_STAGING === "true" ? [
+  ...(import.meta.env.PUBLIC_STAGING === "true" && language !== "en" ? [
     { path: "/account/", label: language === "ru" ? "Аккаунт" : "Обліковий запис" },
     { path: "/classroom/", label: language === "ru" ? "Класс" : "Клас" },
     { path: "/lesson/", label: "Урок" },
+    { path: "/tools/", label: language === "ru" ? "Инструменты" : "Інструменти" },
+    { path: "/micro-labs/", label: language === "ru" ? "Микролаборатории" : "Мікролабораторії" },
+    { path: "/showcase/", label: language === "ru" ? "Опыты" : "Досліди" },
     { path: "/services/", label: language === "ru" ? "Услуги" : "Послуги" },
     { path: "/my-services/", label: language === "ru" ? "Мои услуги" : "Мої послуги" },
   ] : []),
-  ...learningSections.slice(0, 2).map(item => ({ path: item.path, label: item.label[language] })),
-  { path: "/contacts/", label: language === "ru" ? "Контакты" : "Контакти" },
+  ...(import.meta.env.PUBLIC_STAGING === "true" && language === "en" ? [{ path: "/classroom/", label: "Classroom" }] : []),
+  { path: "/contacts/", label: language === "en" ? "Contact" : language === "ru" ? "Контакты" : "Контакти" },
   ...(education ? [
-    { path: "/help/", label: language === "ru" ? "Помощь" : "Допомога" },
-    { path: "/privacy/", label: language === "ru" ? "Конфиденциальность" : "Конфіденційність" },
+    { path: "/help/", label: language === "en" ? "Help" : language === "ru" ? "Помощь" : "Допомога" },
+    { path: "/privacy/", label: language === "en" ? "Privacy" : language === "ru" ? "Конфиденциальность" : "Конфіденційність" },
   ] : [{ path: "/my-services/", label: language === "ru" ? "Сервисы" : "Сервіси" }]),
 ];
 ---
@@ -73,8 +77,7 @@ const footerLinks = [
   <link rel="icon" href={iconPath} type="image/svg+xml" />
   {!indexable && <meta name="robots" content={searchNoindex} />}
   <link rel="canonical" href={canonical} />
-  {hasTranslation && <link rel="alternate" hreflang={otherLanguage} href={alternate} />}
-  <link rel="alternate" hreflang={language} href={canonical} />
+  {languages.map(lang => <link rel="alternate" hreflang={lang} href={canonicalSearchUrl(localePath(lang, alternatePath, "/"))} />)}
   <link rel="alternate" hreflang="x-default" href={defaultAlternate} />
   {!education && <>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -88,14 +91,14 @@ const footerLinks = [
   <meta property="og:description" content={description} />
   <meta property="og:url" content={canonical} />
   <title>{title}</title>
-  <ClientRouter />
+  {active !== "classroom" && <ClientRouter />}
   <ThemeBootstrap />
   <slot name="head" />
 </head>
 <body data-home={active === "home" ? "true" : undefined}>
   <header class="header astro-header">
     <a class="brand" href={localePath(language)} aria-label={copy.brand.display}>
-      <svg class="brand-mark" viewBox="0 0 72 48" aria-hidden="true"><defs><linearGradient id="brand-wave" x2="1" y2=".2"><stop stop-color="#45d4ff"/><stop offset="1" stop-color="#874fff"/></linearGradient></defs><path d="M4 36 L16 12 Q21 2 25 13 L31 35 Q35 45 40 30 L47 13 Q52 3 56 18 L61 33 Q65 43 69 21" fill="none" stroke="url(#brand-wave)" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="brand-mark" viewBox="0 0 72 48" aria-hidden="true"><defs><linearGradient id="brand-wave" x2="1" y2=".2"><stop stop-color="var(--brand-start, #79edff)"/><stop offset="1" stop-color="var(--brand-end, #c4aaff)"/></linearGradient></defs><path d="M4 36 L16 12 Q21 2 25 13 L31 35 Q35 45 40 30 L47 13 Q52 3 56 18 L61 33 Q65 43 69 21" fill="none" stroke="url(#brand-wave)" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span><strong>{copy.brand.display}</strong></span>
     </a>
     <nav id="site-navigation" aria-label={copy.nav.label}>
@@ -105,7 +108,7 @@ const footerLinks = [
           aria-current={Astro.url.pathname === href ? "page" : undefined} href={href}>{item.label[language]}</a>;
       })}
     </nav>
-    {hasTranslation && <LanguageSwitcher language={language} alternatePath={alternatePath} />}
+    {hasTranslation && <LanguageSwitcher {languages} language={language} alternatePath={alternatePath} />}
     {themeConfiguration.allowDark && <ThemeToggle label={copy.actions.theme} />}
     <button class="mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-expanded="false" aria-controls="site-navigation" aria-label={copy.actions.openMenu}>
       <span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span>
@@ -124,9 +127,9 @@ const footerLinks = [
   </noscript>
   <main><slot /></main>
   <footer class="site-footer">
-    <span>© {new Date().getFullYear()} {copy.brand.display}</span>
-    <nav aria-label={language === "ru" ? "В подвале" : "У підвалі"}>
-      {footerLinks.map(link => <a href={localePath(language, link.path)}>{link.label}</a>)}
+    <span class="footer-brand"><img src={iconPath} width="28" height="28" alt="" /> © {new Date().getFullYear()} {copy.brand.display}</span>
+    <nav aria-label={language === "en" ? "Footer" : language === "ru" ? "В подвале" : "У підвалі"}>
+      {footerLinks.map(link => <a data-astro-reload={link.path === "/classroom/" || undefined} href={localePath(language, link.path)}>{link.label}</a>)}
     </nav>
   </footer>
 
@@ -144,9 +147,6 @@ const footerLinks = [
   </dialog>
 
   <script>
-    import { mountLearningSummary } from "../learning/summary";
-    document.addEventListener("astro:page-load", mountLearningSummary);
-    mountLearningSummary();
   </script>
 
   <script is:inline>
@@ -215,8 +215,8 @@ const footerLinks = [
           target.hash = location.hash;
           link.href = target.toString();
           const selectedLanguage = link.getAttribute("lang");
-          if (selectedLanguage === "ru" || selectedLanguage === "uk") {
-            try { localStorage.setItem("potential-language", selectedLanguage); } catch {}
+          if (selectedLanguage === "ru" || selectedLanguage === "uk" || selectedLanguage === "en") {
+            document.cookie = "et_lang=" + selectedLanguage + "; Max-Age=31536000; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
           }
           try { sessionStorage.setItem("potential-language-scroll", JSON.stringify({ path: target.pathname, y: scrollY })); } catch {}
         }, true);
@@ -248,6 +248,9 @@ const footerLinks = [
 </html>
 
 <style>
+  .header.astro-header .brand-mark { background: #071328; padding: 3px; --brand-start: #79edff; --brand-end: #c4aaff; }
+  :global([data-theme="dark"]) .brand-mark { --brand-start: #6ae4ff; --brand-end: #c4aaff; }
+  .footer-brand { display: inline-flex; gap: .55rem; align-items: center; }
   .site-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem 1.75rem; }
   .site-footer nav { display: flex; flex-wrap: wrap; gap: 1rem; }
   .site-footer nav a { padding-block: .55rem; color: inherit; text-underline-offset: .2em; }

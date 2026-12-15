@@ -1,3 +1,6 @@
+import { localeRedirect } from "./locale-edge.mjs";
+import routes from "./accepted-routes.json" with { type: "json" };
+
 const encoder = new TextEncoder();
 const digest = value => crypto.subtle.digest("SHA-256", encoder.encode(value));
 
@@ -28,10 +31,32 @@ export default {
     if (/^\/(?:api|auth|checkout|payments|sw\.js|sitemap[^/]*\.xml)(?:\/|$)/i.test(url.pathname)) {
       return new Response(null, { status: 404, headers });
     }
+    if (/^\/(?:ru|uk|en)\/(?:topics|solutions)(?:\/|$)/i.test(url.pathname)) {
+      return new Response(null, { status: 404, headers });
+    }
+    const redirect = localeRedirect(request, [...routes.paired, "/classroom/"]);
+    if (redirect) {
+      for (const [key, value] of Object.entries(headers)) redirect.headers.set(key, value);
+      return redirect;
+    }
     // Never pass browser credentials or cookies to the assets binding.
     const asset = await env.ASSETS.fetch(new Request(url, { method: request.method }));
     const response = new Response(asset.body, asset);
     for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
+    // A client-side navigation retains the previous document's CSP. Enter
+    // and leave the meeting through full document loads only.
+    if (/^\/(?:ru|uk|en)\/classroom\/$/.test(url.pathname) && response.ok &&
+        response.headers.get("content-type")?.startsWith("text/html")) {
+      const policy = response.headers.get("Content-Security-Policy");
+      if (!policy?.includes("frame-src 'none'") || !policy.includes("script-src 'self'")) {
+        return new Response(null, { status: 503, headers });
+      }
+      response.headers.set("Content-Security-Policy", policy
+        .replace("frame-src 'none'", "frame-src https://meet.jit.si")
+        .replace("script-src 'self'", "script-src 'self' https://meet.jit.si/external_api.js"));
+      response.headers.set("Permissions-Policy",
+        'camera=("https://meet.jit.si"), microphone=("https://meet.jit.si"), geolocation=(), payment=(), usb=()');
+    }
     return response;
   },
 };

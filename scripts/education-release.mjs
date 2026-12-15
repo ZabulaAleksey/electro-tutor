@@ -38,9 +38,9 @@ export function educationReleaseIntegration(base, indexable) {
         assert.ok(worker.includes('v2`'), "Service worker release version marker missing");
         await Promise.all([
           writeFile(join(root, "_headers"), headers),
-          writeFile(join(root, "_worker.js"), edgeWorkerSource({ html: notFound, headers, search: searchEdgePolicy(base, indexable) })),
+          writeFile(join(root, "_worker.js"), edgeWorkerSource({ html: notFound, headers, search: searchEdgePolicy(base, indexable), locale: { base, paths: accepted.paired } })),
           writeFile(join(root, "_routes.json"), JSON.stringify(educationEdgeRoutes(base), null, 2) + "\n"),
-          writeFile(workerPath, worker.replace('v2`', 'education-v2`').replace(restrictedDeclaration, `[${restricted}]`)),
+          writeFile(workerPath, worker.replace('v2`', 'education-v3`').replace(restrictedDeclaration, `[${restricted}]`)),
           writeFile(join(root, marker), JSON.stringify({ profile: "education" }) + "\n"),
         ]);
       },
@@ -51,7 +51,7 @@ export function educationReleaseIntegration(base, indexable) {
 export function verifyAcceptedRoutes(files) {
   const routes = files.filter(file => file.endsWith(".html")).sort();
   const expected = ["index.html", "offline.html", "404.html",
-    ...accepted.paired.flatMap(path => ["ru", "uk"].map(lang => lang + path + "index.html")),
+    ...accepted.paired.flatMap(path => ["ru", "uk", "en"].map(lang => lang + path + "index.html")),
     ...accepted.ruOnly.map(path => "ru" + path + "index.html")];
   assert.deepEqual(routes, expected.sort(), "Unreviewed or missing Production route");
 }
@@ -71,8 +71,8 @@ export async function auditEducationRelease(root, base = "/", indexable = false)
       html.push(source);
     }
   }
-  for (const locale of ["ru", "uk"]) {
-    for (const page of ["", "topics/", "solutions/", "interactive/", "help/", "contacts/", "privacy/"]) {
+  for (const locale of ["ru", "uk", "en"]) {
+    for (const page of ["", "board/", "interactive/star-neutral/", "interactive/circular-diagram/", "interactive/", "help/", "contacts/", "privacy/"]) {
       assert.ok(files.includes(`${locale}/${page}index.html`), `Missing public page ${locale}/${page}`);
     }
   }
@@ -82,9 +82,9 @@ export async function auditEducationRelease(root, base = "/", indexable = false)
   );
   assert.equal(headers, publicationHeaders(html, base, indexable));
   assert.match(notFound, /name="robots" content="noindex, nofollow"/);
-  assert.equal(worker, edgeWorkerSource({ html: notFound, headers, search: searchEdgePolicy(base, indexable) }));
+  assert.equal(worker, edgeWorkerSource({ html: notFound, headers, search: searchEdgePolicy(base, indexable), locale: { base, paths: accepted.paired } }));
   assert.deepEqual(JSON.parse(routes), educationEdgeRoutes(base));
-  assert.match(serviceWorker, /education-v2/);
+  assert.match(serviceWorker, /education-v3/);
   for (const route of restrictedEducationPaths) assert.ok(serviceWorker.includes(`withBase("${route}")`), `Service worker missing guard: ${route}`);
   await auditSearchArtifact(root, indexable);
   console.log(`Education release audit passed: ${html.length} HTML, ${restrictedEducationPaths.length} restricted paths, CSP and offline guards.`);

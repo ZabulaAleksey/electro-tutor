@@ -1,0 +1,52 @@
+---
+import type { LocaleCode } from "../types";
+const { language } = Astro.props as { language: LocaleCode };
+const [label, ...variants] = {
+  ru: ["Вариант оформления", "Классика", "Панорама", "Контраст"],
+  uk: ["Варіант оформлення", "Класика", "Панорама", "Контраст"],
+  en: ["Design preview", "Classic", "Panorama", "Contrast"],
+}[language];
+---
+<nav aria-label={label} class="design-switch">
+  {variants.map((name, i) => <a data-astro-reload href={`?design=${i+1}`} data-preview={i+1}>{name}</a>)}
+</nav>
+<template id="classic-emblem"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#246b54"/>
+  <path d="M98 268c42-112 82-112 124 0s82 112 124 0 82-112 124 0" fill="none" stroke="#fff" stroke-width="42" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="186" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="10"/>
+</svg></template>
+<style is:inline>
+  .design-switch { display:flex; flex-wrap:wrap; justify-content:center; gap: .35rem; padding:.6rem; }
+  .design-switch a { padding:.65rem .85rem; border-radius:.45rem; color:inherit; font-weight:650; }
+  .design-switch [aria-current] { background:var(--accent); color:var(--white, white); }
+  [data-design="1"] .brand svg { width:40px; height:40px }
+  [data-design="1"] .editorial-hero-image { filter:sepia(.15) saturate(.8); }
+  [data-design="2"] .editorial-hero { position:relative; isolation:isolate; display:flex; align-items:center; background:#051322; color:#fff; }
+  [data-design="2"] .editorial-hero-copy { width:min(52rem,63%); padding-block:5rem; }
+  [data-design="2"] .editorial-hero p { color:#e4f2ff; }
+  [data-design="2"] .editorial-action { color:#92f2cf; }
+  [data-design="2"] .editorial-hero-image { position:absolute; inset:0; z-index:-2; object-position:70% 53%; }
+  [data-design="2"] .editorial-hero::before { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg,#031322 2%,#031322e8 27%,#031322a8 50%,transparent 87%); }
+  [data-design="3"] .editorial-hero {display:flex;flex-direction:column;min-height:0}
+  [data-design="3"] .editorial-hero-copy {align-items:center;text-align:center;padding:clamp(2rem,4vw,4rem) 1rem}
+  [data-design="3"] .editorial-hero h1 {font-size:clamp(1.75rem,5vw,4.5rem)}
+  [data-design="3"] .editorial-hero p {max-width:52ch}
+  [data-design="3"] .editorial-hero-image { height:clamp(13rem,24vw,25rem);object-position:50% 63% }
+  [data-design="3"] .brand .brand-mark {background:transparent;--brand-start:currentColor;--brand-end:currentColor}
+  @media(max-width:740px) {
+    [data-design="2"] .editorial-hero-copy {width:100%;padding:2rem 1.5rem 13rem}
+    [data-design="2"] .editorial-hero::before {background:linear-gradient(#031322 0%,#031322d9 43%,#03132210 85%)}
+  }
+</style>
+<script is:inline data-astro-rerun>
+  (() => {
+    const design = new URLSearchParams(location.search).get("design");
+    if (!["1","2","3"].includes(design)) return;
+    document.body.dataset.design = design;
+    document.querySelector('[data-preview="' + design + '"]')?.setAttribute("aria-current", "page");
+    if (design === "1") {
+      const emblem = document.querySelector("#classic-emblem").content.cloneNode(true);
+      document.querySelector(".brand svg")?.replaceWith(emblem);
+    }
+  })();
+</script>

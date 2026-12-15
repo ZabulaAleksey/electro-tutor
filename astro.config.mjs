@@ -42,7 +42,7 @@ const lightThemeStyles = {
 export default defineConfig({
   site,
   ...(mvp ? {srcDir:"./src/mvp",publicDir:"./src/mvp/static"} : {}),
-  ...(education ? { srcDir: "./src/education" } : {}),
+  ...(education ? { srcDir: "./src/education", publicDir: env.ET_CANDIDATE_PUBLIC || "./public" } : {}),
   vite: {
     define: {
       "import.meta.env.PUBLIC_MVP_MODE": JSON.stringify(String(mvp)),

@@ -17,9 +17,9 @@ import {
 } from "../models/circular-diagram";
 import { getLocale } from "../i18n";
 import { localePath } from "../site-path";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 
-export default function CircularDiagram({ language, showHeading = true, route = "/interactive/circular-diagram/" }: { language: Language; showHeading?: boolean; route?: string }) {
+export default function CircularDiagram({ language, showHeading = true, route = "/interactive/circular-diagram/" }: { language: LocaleCode; showHeading?: boolean; route?: string }) {
   const pathname = localePath(language, route);
   const copy = getLocale(language);
   const fmt = (value:number)=>formatEngineeringNumber(value,language);
@@ -27,7 +27,7 @@ export default function CircularDiagram({ language, showHeading = true, route = 
     ...CIRCULAR_DIAGRAM_DEFAULTS,
   });
   const ru=language==="ru";
-  const t=(r:string,u:string)=>ru?r:u;
+  const t=(r:string,u:string,e:string)=>language==="en"?e:ru?r:u;
   const [ready,setReady]=useState(false);
   const [step,setStep]=useState<number|null>(null);
   const [urlStatus, setUrlStatus] = useState<CircularDiagramParseStatus>("valid");
@@ -93,7 +93,7 @@ export default function CircularDiagram({ language, showHeading = true, route = 
 
   const vectors = [
     { id: "idle", label: "I₀", value: model.i0 },
-    { id: "short", label: "Iк", value: model.ik },
+    { id: "short", label: language === "en" ? "Iₖ" : "Iк", value: model.ik },
     ...(model.current ? [{ id: "active", label: "I(R)", value: model.current }] : []),
   ];
   const geometry=model.geometry;
@@ -102,12 +102,12 @@ export default function CircularDiagram({ language, showHeading = true, route = 
   const centerVisible=center&&center.x>=25&&center.x<=695&&center.y>=25&&center.y<=495;
   const visibleVectors=step===null||step===2?vectors:vectors.filter(vector=>vector.id!=="active");
   const guide=[
-    t("I₀ соответствует разомкнутому выходу, Iк — короткому замыканию. Эти точки задают хорду годографа.","I₀ відповідає розімкненому виходу, Iк — короткому замиканню. Ці точки задають хорду годографа."),
+    t("I₀ соответствует разомкнутому выходу, Iк — короткому замыканию. Эти точки задают хорду годографа.","I₀ відповідає розімкненому виходу, Iк — короткому замиканню. Ці точки задають хорду годографа.","I₀ is the open-circuit current and Iₖ is the short-circuit current. These points define a chord of the locus."),
     geometry.kind==="circle"
-      ?t("Центр лежит на серединном перпендикуляре к хорде. Разность углов Z и нагрузки задаёт радиус.","Центр лежить на серединному перпендикулярі до хорди. Різниця кутів Z і навантаження задає радіус.")
-      :geometry.kind==="line"?t("Импедансы коллинеарны. Ток движется по прямой.","Імпеданси колінеарні. Струм рухається прямою.")
-        :t("Предельные токи совпадают. Годограф сводится к одной точке.","Граничні струми збігаються. Годограф зводиться до однієї точки."),
-    t("Изменяйте нагрузку. I(R) движется от Iк к I₀ вдоль рассчитанной траектории.","Змінюйте навантаження. I(R) рухається від Iк до I₀ уздовж розрахованої траєкторії."),
+      ?t("Центр лежит на серединном перпендикуляре к хорде. Разность углов Z и нагрузки задаёт радиус.","Центр лежить на серединному перпендикулярі до хорди. Різниця кутів Z і навантаження задає радіус.","The centre lies on the perpendicular bisector of the chord. The difference between the impedance angles determines the radius.")
+      :geometry.kind==="line"?t("Импедансы коллинеарны. Ток движется по прямой.","Імпеданси колінеарні. Струм рухається прямою.","The impedances are collinear. The current locus is a straight line.")
+        :t("Предельные токи совпадают. Годограф сводится к одной точке.","Граничні струми збігаються. Годограф зводиться до однієї точки.","The limiting currents coincide. The locus reduces to a point."),
+    t("Изменяйте нагрузку. I(R) движется от Iк к I₀ вдоль рассчитанной траектории.","Змінюйте навантаження. I(R) рухається від Iк до I₀ уздовж розрахованої траєкторії.","Vary the load. I(R) moves from Iₖ to I₀ along the calculated locus."),
   ];
   const axis=engineeringAxis(-model.extent,model.extent,{symmetric:true,targetTicks:7}),ticks=axis.ticks.filter(v=>Math.abs(v)<=model.extent);
   const axisUnit=chooseEngineeringUnit("A",model.extent,language);
@@ -129,16 +129,16 @@ export default function CircularDiagram({ language, showHeading = true, route = 
     </p>}
     <div className="circle-guide">
       <div className="circle-guide-actions">
-        <button type="button" disabled={!ready} onClick={()=>example(true)}>{t("Пример с дугой","Приклад із дугою")}</button>
-        <button type="button" disabled={!ready} onClick={()=>example(false)}>{t("Пример с прямой","Приклад із прямою")}</button>
+        <button type="button" disabled={!ready} onClick={()=>example(true)}>{t("Пример с дугой","Приклад із дугою","Arc example")}</button>
+        <button type="button" disabled={!ready} onClick={()=>example(false)}>{t("Пример с прямой","Приклад із прямою","Straight-line example")}</button>
         {showLegacyGuide && <button type="button" disabled={!ready} aria-pressed={step!==null}
-          onClick={()=>setStep(step===null?0:null)}>{t("Пошаговое построение","Покрокова побудова")}</button>}
+          onClick={()=>setStep(step===null?0:null)}>{t("Пошаговое построение","Покрокова побудова","Step-by-step construction")}</button>}
       </div>
       {step!==null&&<div className="circle-guide-body">
         <p role="status"><b>{step+1}/3</b> {guide[step]}</p>
         <div className="circle-guide-actions">
-          <button type="button" disabled={step===0} onClick={()=>setStep(step-1)}>{t("Назад","Назад")}</button>
-          <button type="button" disabled={step===2} onClick={()=>setStep(step+1)}>{t("Далее","Далі")}</button>
+          <button type="button" disabled={step===0} onClick={()=>setStep(step-1)}>{t("Назад","Назад","Back")}</button>
+          <button type="button" disabled={step===2} onClick={()=>setStep(step+1)}>{t("Далее","Далі","Next")}</button>
         </div>
       </div>}
     </div>

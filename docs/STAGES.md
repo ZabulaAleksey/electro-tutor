@@ -4,16 +4,13 @@
 
 ## ET-SF-01 — Staging First
 
-- Status: partial
-- Scope и DAG — [SF-01…04](../specs/features/pre-deploy-quality-gates.spec.md). Снимок → изоляция → отдельные сборки → браузер и HTTP → решение о релизе. Без миграций, производственных записей в БД и публикации основного сайта.
-- Evidence — [проверки](TESTING.md#et-sf-01--staging-first), [инвентаризация](../scripts/accepted-routes.json). Закрытый Worker c44fd447 активен. Pages 24c03b0f сохранён, автосборки отключены. Локальная ветка feature/staging-first. Новый workflow в main ещё не интегрирован.
-- Blockers: системный DNS на машине, полный CI и отдельное разрешение на Production. Для интерфейсов с API — BLOCKED_BY_BACKEND_ELECTRO_TUTOR.
-- SF-SKILL (pending) — проверить native discovery проектного electrotutor-staging в новой сессии из корня проекта. В текущей сессии доступны глобальные dev-karkas и backend-dx-audit, правила действуют через AGENTS и Harness.
-- SF-DNS (pending) — повторить обычный HTTPS через системный DNS до 401 без подстановки IP. Проверка публичного DNS и прямого TLS уже выполнена.
-- SF-INTEGRATE (ожидает явного решения владельца по Git) — разрешить push/PR и интеграцию ветки. После зелёных проверок подтвердить наличие в main только ручного pages.yml с accepted_sha. До этого старый workflow оставить disabled_manually. Интеграция не разрешает публикацию.
-- SF-VERIFY (pending) — локальный verify:full прошёл. В изолированной среде CI выполнить backend:check и verify:full для точного SHA. Зафиксировать результаты, закрыть ручную приёмку состава и проверить настройки Pages. Траектоид остаётся только в Staging до отдельного решения по возврату.
-- SF-PROD (blocked до SF-VERIFY) — владелец отдельно разрешает конкретный SHA и перечень целей публикации. Только это разрешение открывает ручной выпуск проверенного артефакта с записью ID до/после и проверкой отката. Ручной workflow зеркала включать лишь после замены старой версии и проверки ограничений.
-- NEXT: SF-VERIFY
+- Status: verified
+- Scope и DAG — [SF-01…04](../specs/features/pre-deploy-quality-gates.spec.md). Снимок → изоляция → отдельные сборки → браузер и HTTP → проверка ветки. Инфраструктура Staging проверена до границы merge. Публикация Production и развёртывание серверных сервисов за пределами этого этапа.
+- Evidence — [TESTING](TESTING.md#et-sf-01--staging-first), [реестр](../scripts/accepted-routes.json), [CI реализации](https://github.com/ZabulaAleksey/electro-tutor/actions/runs/49520474133). Worker c44fd447 закрыт, Pages 24c03b0f сохранён. Ветка feature/staging-first отправлена в origin. Проверены системный DNS, Chrome, обнаружение Skill, изолированный backend и CI без публикации.
+- Blockers: none
+- SF-INTEGRATE (ожидает решения владельца) — перед merge сверить успешный lab-eval для текущего SHA ветки, отсутствие конфликтов и отключённые автопубликации. Только по команде «Да, сливай» интегрировать ветку в main. Старый pages.yml оставить disabled_manually. Подтвердить SHA main, ручной workflow с accepted_sha и неизменность deployment Pages.
+- SF-PROD (вне текущей задачи) — для отдельного выпуска пройти приёмку точного SHA по SF-03, включая backend:check и verify:full. Разрешение владельца на конкретную версию и цели публикации обязательно. Merge такого разрешения не даёт. Траектоид остаётся на Staging до отдельного решения.
+- NEXT: SF-INTEGRATE
 
 ## ET-TRAJ-01 — Построение траектоида
 

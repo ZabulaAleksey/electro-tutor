@@ -1,3 +1,4 @@
+import { translatedStagingPath } from "./locale-edge.mjs";
 import accepted from "./accepted-routes.json" with { type: "json" };
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
@@ -19,6 +20,8 @@ const routes = new Set(htmlFiles.map((file) => `/${relative(root, file).split(se
 const localizedRoutes = [...routes].filter((route) => /^\/(ru|uk|en)\//.test(route));
 const ruOnlyRoutes = new Set(["/ru/interactive/mesh-current/"]);
 const errors = [];
+const titles = new Set();
+const descriptions = new Set();
 for (const route of routes) {
   if (route !== "/" && !/^\/(ru|uk|en)\//.test(route)) errors.push(`unexpected locale route in artifact: ${route}`);
 }
@@ -26,11 +29,21 @@ for (const route of routes) {
 for (const route of localizedRoutes) {
   const language = route.split("/")[1];
   const semanticPath = route.replace(/^\/(ru|uk|en)/, "");
-  const english = accepted.paired.includes(semanticPath) || semanticPath === "/classroom/";
+  const english = accepted.paired.includes(semanticPath) || translatedStagingPath(semanticPath);
   const canonicalPath = searchRedirectTargets.get(semanticPath) ?? semanticPath;
   const htmlPath = join(root, ...route.split("/").filter(Boolean), "index.html");
   const html = await readFile(htmlPath, "utf8");
   if (!new RegExp(`<html[^>]+lang=["']${language}["']`).test(html)) errors.push(`${route}: incorrect html lang`);
+  if (process.env.PUBLIC_EDUCATION_MODE === "true" && accepted.paired.includes(semanticPath)) {
+    const title = html.match(/<title>([^<]+)<\/title>/)?.[1]?.trim();
+    const description = html.match(/<meta name="description" content="([^"]+)"/)?.[1]?.trim();
+    const locale = { ru: "ru_RU", uk: "uk_UA", en: "en_US" }[language];
+    if (!title || titles.has(title)) errors.push(route + ": missing or repeated title");
+    if (!description || descriptions.has(description)) errors.push(route + ": missing or repeated description");
+    if (!html.includes(`property="og:locale" content="${locale}"`)) errors.push(route + ": incorrect Open Graph locale");
+    titles.add(title);
+    descriptions.add(description);
+  }
   if (ruOnlyRoutes.has(route) && /hreflang=["']uk["']|<a[^>]+data-language-link/.test(html)) errors.push(`${route}: advertises unavailable translation`);
   for (const targetLanguage of ruOnlyRoutes.has(route) ? ["ru"] : english ? ["ru", "uk", "en"] : ["ru", "uk"]) {
     const target = `/${targetLanguage}${canonicalPath}`;

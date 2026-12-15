@@ -14,6 +14,7 @@ import ThemeBootstrap from "../components/ThemeBootstrap.astro";
 import ThemeToggle from "../components/ThemeToggle.astro";
 import { themeConfiguration } from "../theme-configuration.mjs";
 import LanguageSwitcher from "../components/LanguageSwitcher.astro";
+import { translatedStagingPath } from "../../scripts/locale-edge.mjs";
 import routes from "../../scripts/accepted-routes.json";
 import { learningSections } from "../learning/section-routes";
 import { canonicalSearchUrl, isSearchPage, searchNoindex } from "../../scripts/search-policy.mjs";
@@ -25,8 +26,9 @@ interface Props {
 }
 const { title, description, language, active = "home", alternatePath = "/", keywords = [], hasTranslation = true, noindex = false } = Astro.props;
 const copy = getLocale(language);
-const english = routes.paired.includes(alternatePath) || alternatePath === "/classroom/";
+const english = routes.paired.includes(alternatePath) || translatedStagingPath(alternatePath);
 const languages = hasTranslation ? (english ? PUBLIC_LANGUAGES : SUPPORTED_LANGUAGES) : [language];
+const ogLocale = { ru: "ru_RU", uk: "uk_UA", en: "en_US" };
 const canonical = canonicalSearchUrl(localePath(language, alternatePath, "/"));
 const defaultAlternate = canonicalSearchUrl(localePath(english ? "en" : "ru", alternatePath, "/"));
 const indexable = import.meta.env.PUBLIC_SEARCH_INDEXABLE === "true" && !noindex && isSearchPage(canonical.pathname);
@@ -53,7 +55,7 @@ const footerLinks = [
     { path: "/services/", label: language === "ru" ? "Услуги" : "Послуги" },
     { path: "/my-services/", label: language === "ru" ? "Мои услуги" : "Мої послуги" },
   ] : []),
-  ...(import.meta.env.PUBLIC_STAGING === "true" && language === "en" ? [{ path: "/classroom/", label: "Classroom" }] : []),
+  ...(import.meta.env.PUBLIC_STAGING === "true" && language === "en" ? [{ path: "/classroom/", label: "Classroom" }, { path: "/micro-labs/", label: "Micro labs" }] : []),
   { path: "/contacts/", label: language === "en" ? "Contact" : language === "ru" ? "Контакты" : "Контакти" },
   ...(education ? [
     { path: "/help/", label: language === "en" ? "Help" : language === "ru" ? "Помощь" : "Допомога" },
@@ -86,6 +88,8 @@ const footerLinks = [
     <link rel="stylesheet" href={webFontStylesheet} media="print" data-web-font-stylesheet />
     <script is:inline src={webFontScriptPath} defer></script>
   </>}
+  <meta property="og:locale" content={ogLocale[language]} />
+  {languages.filter(lang => lang !== language).map(lang => <meta property="og:locale:alternate" content={ogLocale[lang]} />)}
   <meta property="og:type" content="website" />
   <meta property="og:title" content={title} />
   <meta property="og:description" content={description} />

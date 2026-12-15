@@ -6,7 +6,7 @@ import ScienceMicroLabs from "../../../../../components/ScienceMicroLabs";
 import { experimentPath, experiments } from "../../../../../learning/experiment-routes";
 
 export function getStaticPaths() {
-  return (["ru", "uk"] as const).flatMap(lang => experiments.map(experiment => ({
+  return (["ru", "uk", "en"] as const).flatMap(lang => experiments.map(experiment => ({
     params: { lang, family: experiment.family, slug: experiment.model.id },
     props: { experiment },
   })));
@@ -19,7 +19,7 @@ const description = experiment.family === "micro" ? experiment.model.assumption[
 ---
 <BaseLayout {title} {description} {language} active="interactive" alternatePath={experimentPath(experiment.family, experiment.model.id)}>
   <LaboratoryPage {language} title={title} description={description}>
-    {experiment.family === "micro" && <MicroLabs client:load {language} experiment={experiment.model.id} />}
-    {experiment.family === "science" && <ScienceMicroLabs client:load {language} experiment={experiment.model.id} />}
+    {experiment.family === "micro" && <MicroLabs transition:persist={`micro-${experiment.model.id}`} client:load {language} experiment={experiment.model.id} />}
+    {experiment.family === "science" && <ScienceMicroLabs transition:persist={`science-${experiment.model.id}`} client:load {language} experiment={experiment.model.id} />}
   </LaboratoryPage>
 </BaseLayout>

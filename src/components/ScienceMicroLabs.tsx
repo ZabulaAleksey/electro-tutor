@@ -1,3 +1,4 @@
+import type { LocaleCode } from "../types";
 import { readExperimentDraft, writeExperimentDraft } from "../learning/experiment-draft";
 import { useEffect, useMemo, useState } from "react";
 import EngineeringPlot from "../engineering/EngineeringPlot";
@@ -6,12 +7,15 @@ import { getScienceDefinition, models, scienceCatalog, type Point, type ScienceI
 import Formula from "./Formula";
 import "./ScienceMicroLabs.css";
 
-type Language = "ru" | "uk";
+type Language = LocaleCode;
 type Values = Record<ScienceId, number[]>;
 
+const enUnits: Record<string, string> = { "Гц": "Hz", "К": "K", "кг": "kg", "м": "m", "м/с": "m/s", "м³": "m³", "м³/с": "m³/s", "Н/м": "N/m" };
+const unitLabel = (unit: string, language: LocaleCode) => language === "en" ? enUnits[unit] ?? unit : unit;
 const labels = {
   ru: { all: "Все", math: "Математика", mechanics: "Механика", fluids: "Жидкости", waves: "Волны", thermo: "Термодинамика", optics: "Оптика", search: "Поиск лабораторий", reset: "Сбросить", assumptions: "Допущения", result: "Результат", tir: "ПВО", noResults: "Ничего не найдено" },
   uk: { all: "Усі", math: "Математика", mechanics: "Механіка", fluids: "Рідини", waves: "Хвилі", thermo: "Термодинаміка", optics: "Оптика", search: "Пошук лабораторій", reset: "Скинути", assumptions: "Припущення", result: "Результат", tir: "ППВ", noResults: "Нічого не знайдено" },
+  en: { all: "All", math: "Mathematics", mechanics: "Mechanics", fluids: "Fluids", waves: "Waves", thermo: "Thermodynamics", optics: "Optics", search: "Search labs", reset: "Reset", assumptions: "Assumptions", result: "Result", tir: "Total internal reflection", noResults: "No labs found" },
 } as const;
 
 const categoryKeys = ["all", "math", "mechanics", "fluids", "waves", "thermo", "optics"] as const;
@@ -31,11 +35,25 @@ function plotFor(id: ScienceId, result: ScienceResult, language: Language) {
     "ideal-gas": { x: [0.2, 3], y: [0, 26_000] }, "mass-spring": { x: [0, 5], y: [-0.55, 0.55] },
   };
   const domain = fixedDomains[id] ?? (() => { const xs = plotPoints.map(([x]) => x); const ys = plotPoints.map(([, y]) => y); const xMin = Math.min(...xs); const xMax = Math.max(...xs); const yMin = Math.min(...ys); const yMax = Math.max(...ys); return { x: [xMin - Math.max((xMax - xMin) * 0.04, 0.01), xMax + Math.max((xMax - xMin) * 0.04, 0.01)] as const, y: [Math.min(0, yMin - Math.max((yMax - yMin) * 0.12, 0.01)), yMax + Math.max((yMax - yMin) * 0.12, 0.01)] as const }; })();
-  const axes: Record<ScienceId, [string, string]> = {
-    "derivative-tangent": ["x, 1", "f(x), 1"], "definite-integral": ["x, 1", "f(x), 1"], "complex-vector": ["Re, 1", "Im, 1"], projectile: ["x, м", "y, м"], pendulum: ["t, с", "θ, рад"], bernoulli: ["section, 1", "v, м/с"], "pipe-loss": ["x, м", "p−p₀, Па"], "standing-wave": ["x, м", "ξ/ξ₀, 1"], beats: ["t, с", "A_env, 1"], "ideal-gas": ["V, м³", "p, Па"], "snell-refraction": ["ray, 1", "height, 1"], "mass-spring": ["t, с", "x, м"],
+  const axes: Record<LocaleCode, Record<ScienceId, [string, string]>> = {
+    ru: {
+      "derivative-tangent": ["x, 1", "f(x), 1"], "definite-integral": ["x, 1", "f(x), 1"], "complex-vector": ["Re, 1", "Im, 1"], projectile: ["x, м", "y, м"], pendulum: ["t, с", "θ, рад"],
+      bernoulli: ["section, 1", "v, м/с"], "pipe-loss": ["x, м", "p−p₀, Па"], "standing-wave": ["x, м", "ξ/ξ₀, 1"], beats: ["t, с", "A_env, 1"],
+      "ideal-gas": ["V, м³", "p, Па"], "snell-refraction": ["ray, 1", "height, 1"], "mass-spring": ["t, с", "x, м"],
+    },
+    uk: {
+      "derivative-tangent": ["x, 1", "f(x), 1"], "definite-integral": ["x, 1", "f(x), 1"], "complex-vector": ["Re, 1", "Im, 1"], projectile: ["x, м", "y, м"], pendulum: ["t, с", "θ, рад"],
+      bernoulli: ["section, 1", "v, м/с"], "pipe-loss": ["x, м", "p−p₀, Па"], "standing-wave": ["x, м", "ξ/ξ₀, 1"], beats: ["t, с", "A_env, 1"],
+      "ideal-gas": ["V, м³", "p, Па"], "snell-refraction": ["ray, 1", "height, 1"], "mass-spring": ["t, с", "x, м"],
+    },
+    en: {
+      "derivative-tangent": ["x, 1", "f(x), 1"], "definite-integral": ["x, 1", "f(x), 1"], "complex-vector": ["Re, 1", "Im, 1"], projectile: ["x, m", "y, m"], pendulum: ["t, s", "θ, rad"],
+      bernoulli: ["section, 1", "v, m/s"], "pipe-loss": ["x, m", "p−p₀, Pa"], "standing-wave": ["x, m", "ξ/ξ₀, 1"], beats: ["t, s", "A_env, 1"],
+      "ideal-gas": ["V, m³", "p, Pa"], "snell-refraction": ["ray, 1", "height, 1"], "mass-spring": ["t, s", "x, m"],
+    },
   };
-  const [xLabel, yLabel] = axes[id];
-  const curves = [{ label: getScienceDefinition(id).title[language], color: "blue", points: plotPoints }, ...(result.secondaryPoints ? [{ label: language === "ru" ? "Касательная" : "Дотична", color: "orange", dash: true, points: result.secondaryPoints.filter((point) => finite(point.x) && finite(point.y)).map((point) => [point.x, point.y] as const) }] : [])];
+  const [xLabel, yLabel] = axes[language][id];
+  const curves = [{ label: getScienceDefinition(id).title[language], color: "blue", points: plotPoints }, ...(result.secondaryPoints ? [{ label: ({ ru: "Касательная", uk: "Дотична", en: "Tangent" } as const)[language], color: "orange", dash: true, points: result.secondaryPoints.filter((point) => finite(point.x) && finite(point.y)).map((point) => [point.x, point.y] as const) }] : [])];
   return <EngineeringPlot language={language} label={getScienceDefinition(id).title[language]} compact legendClass="science-plot-legend" plot={{ xLabel, yLabel, xMin: domain.x[0], xMax: domain.x[1], yMin: domain.y[0], yMax: domain.y[1], curves }} domains={domain} characteristic={result.characteristic ? { point: [result.characteristic.x, result.characteristic.y], label: "A" } : undefined} area={id === "definite-integral" ? { points: plotPoints, baseline: 0, color: "blue" } : undefined} />;
 }
 
@@ -57,23 +75,33 @@ function MeaningfulVisual({ id, result, language }: { id: ScienceId; result: Sci
   }
   if (id === "beats") {
     const carrier = result.carrierPoints ?? [];
-    return <div className="science-beats-visual"><div className="science-plot">{plotFor(id, result, language)}</div><svg className="science-visual science-visual--svg science-carrier-inset" viewBox="0 0 300 90" role="img" aria-label={language === "ru" ? "Несущая сумма синусоид" : "Несуча сума синусоїд"}><path className="science-axis" d="M18 45H286M18 12V78" /><path className="science-secondary" d={linePath(carrier, 268, 66, 0, 0.02, -2.1, 2.1)} /><text x="24" y="20">0–20 мс · f₁,f₂</text></svg></div>;
+    return <div className="science-beats-visual"><div className="science-plot">{plotFor(id, result, language)}</div><svg className="science-visual science-visual--svg science-carrier-inset" viewBox="0 0 300 90" role="img" aria-label={({ ru: "Несущая сумма синусоид", uk: "Несуча сума синусоїд", en: "Carrier sum of sine waves" } as const)[language]}><path className="science-axis" d="M18 45H286M18 12V78" /><path className="science-secondary" d={linePath(carrier, 268, 66, 0, 0.02, -2.1, 2.1)} /><text x="24" y="20">{({ ru: "0–20 мс · f₁,f₂", uk: "0–20 мс · f₁,f₂", en: "0–20 ms · f₁,f₂" } as const)[language]}</text></svg></div>;
   }
   return <div className="science-plot">{plotFor(id, result, language)}</div>;
 }
 
-function resultLabels(id: ScienceId, language: Language): Array<[string, string, string]> {
-  const ru = language === "ru";
-  const map: Record<ScienceId, Array<[string, string, string]>> = {
-    "derivative-tangent": [[ru ? "f(x₀)" : "f(x₀)", "", "value"], [ru ? "Наклон" : "Нахил", "", "slope"]],
-    "definite-integral": [[ru ? "Площадь" : "Площа", "1", "integral"]], "complex-vector": [["|z|", "1", "magnitude"], ["φ", "°", "angle"]],
-    projectile: [[ru ? "Дальность" : "Дальність", "м", "range"], [ru ? "Высота" : "Висота", "м", "height"], [ru ? "Время полёта" : "Час польоту", "с", "flightTime"]],
-    pendulum: [[ru ? "Период" : "Період", "с", "period"], [ru ? "Частота" : "Частота", "Гц", "frequency"]], bernoulli: [["v₁", "м/с", "inletVelocity"], ["v₂", "м/с", "outletVelocity"], [ru ? "Δp" : "Δp", "Па", "pressureDrop"]],
-    "pipe-loss": [[ru ? "Скорость" : "Швидкість", "м/с", "velocity"], [ru ? "Потери напора" : "Втрати напору", "м", "headLoss"], [ru ? "Потери давления" : "Втрати тиску", "Па", "pressureLoss"]],
-    "standing-wave": [[ru ? "Длина волны" : "Довжина хвилі", "м", "wavelength"]], beats: [[ru ? "Частота биений" : "Частота биттів", "Гц", "beatFrequency"], [ru ? "Средняя частота" : "Середня частота", "Гц", "averageFrequency"]],
-    "ideal-gas": [["p", "Па", "pressure"]], "snell-refraction": [["β", "°", "refractedAngle"]], "mass-spring": [["ω", "рад/с", "angularFrequency"], [ru ? "Период" : "Період", "с", "period"]],
+function resultLabels(id: ScienceId, language: LocaleCode): Array<[string, string, string]> {
+  const map: Record<LocaleCode, Record<ScienceId, Array<[string, string, string]>>> = {
+    ru: {
+      "derivative-tangent": [["f(x₀)", "", "value"], ["Наклон", "", "slope"]], "definite-integral": [["Площадь", "1", "integral"]], "complex-vector": [["|z|", "1", "magnitude"], ["φ", "°", "angle"]],
+      projectile: [["Дальность", "м", "range"], ["Высота", "м", "height"], ["Время полёта", "с", "flightTime"]], pendulum: [["Период", "с", "period"], ["Частота", "Гц", "frequency"]], bernoulli: [["v₁", "м/с", "inletVelocity"], ["v₂", "м/с", "outletVelocity"], ["Δp", "Па", "pressureDrop"]],
+      "pipe-loss": [["Скорость", "м/с", "velocity"], ["Потери напора", "м", "headLoss"], ["Потери давления", "Па", "pressureLoss"]], "standing-wave": [["Длина волны", "м", "wavelength"]], beats: [["Частота биений", "Гц", "beatFrequency"], ["Средняя частота", "Гц", "averageFrequency"]],
+      "ideal-gas": [["p", "Па", "pressure"]], "snell-refraction": [["β", "°", "refractedAngle"]], "mass-spring": [["ω", "рад/с", "angularFrequency"], ["Период", "с", "period"]],
+    },
+    uk: {
+      "derivative-tangent": [["f(x₀)", "", "value"], ["Нахил", "", "slope"]], "definite-integral": [["Площа", "1", "integral"]], "complex-vector": [["|z|", "1", "magnitude"], ["φ", "°", "angle"]],
+      projectile: [["Дальність", "м", "range"], ["Висота", "м", "height"], ["Час польоту", "с", "flightTime"]], pendulum: [["Період", "с", "period"], ["Частота", "Гц", "frequency"]], bernoulli: [["v₁", "м/с", "inletVelocity"], ["v₂", "м/с", "outletVelocity"], ["Δp", "Па", "pressureDrop"]],
+      "pipe-loss": [["Швидкість", "м/с", "velocity"], ["Втрати напору", "м", "headLoss"], ["Втрати тиску", "Па", "pressureLoss"]], "standing-wave": [["Довжина хвилі", "м", "wavelength"]], beats: [["Частота биттів", "Гц", "beatFrequency"], ["Середня частота", "Гц", "averageFrequency"]],
+      "ideal-gas": [["p", "Па", "pressure"]], "snell-refraction": [["β", "°", "refractedAngle"]], "mass-spring": [["ω", "рад/с", "angularFrequency"], ["Період", "с", "period"]],
+    },
+    en: {
+      "derivative-tangent": [["f(x₀)", "", "value"], ["Slope", "", "slope"]], "definite-integral": [["Area", "1", "integral"]], "complex-vector": [["|z|", "1", "magnitude"], ["φ", "°", "angle"]],
+      projectile: [["Range", "m", "range"], ["Height", "m", "height"], ["Flight time", "s", "flightTime"]], pendulum: [["Period", "s", "period"], ["Frequency", "Hz", "frequency"]], bernoulli: [["v₁", "m/s", "inletVelocity"], ["v₂", "m/s", "outletVelocity"], ["Δp", "Pa", "pressureDrop"]],
+      "pipe-loss": [["Velocity", "m/s", "velocity"], ["Head loss", "m", "headLoss"], ["Pressure loss", "Pa", "pressureLoss"]], "standing-wave": [["Wavelength", "m", "wavelength"]], beats: [["Beat frequency", "Hz", "beatFrequency"], ["Average frequency", "Hz", "averageFrequency"]],
+      "ideal-gas": [["p", "Pa", "pressure"]], "snell-refraction": [["β", "°", "refractedAngle"]], "mass-spring": [["ω", "rad/s", "angularFrequency"], ["Period", "s", "period"]],
+    },
   };
-  return map[id];
+  return map[language][id];
 }
 
 const equations: Record<ScienceId, string> = {
@@ -118,12 +146,12 @@ export default function ScienceMicroLabs({ language = "ru", featured = false, ex
     return curated.slice(0, 6);
   }, [activeExperiment, category, featured, language, query, selected]);
   const setParameter = (id: ScienceId, index: number, value: number) => setValues((current) => ({ ...current, [id]: current[id].map((entry, itemIndex) => itemIndex === index ? value : entry) }));
-  return <section className="science-labs" aria-label={language === "ru" ? "Научные микролаборатории" : "Наукові мікролабораторії"}><fieldset className="lab-ready-guard" disabled={!ready} aria-hidden={!ready}>
+  return <section className="science-labs" aria-label={({ ru: "Научные микролаборатории", uk: "Наукові мікролабораторії", en: "Science micro-labs" } as const)[language]}><fieldset className="lab-ready-guard" disabled={!ready} aria-hidden={!ready}>
     <div className="science-toolbar" hidden={Boolean(activeExperiment)}><input aria-label={labels[language].search} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`${labels[language].search}…`} /><div className="science-categories" role="tablist">{categoryKeys.map((key) => <button key={key} type="button" className={category === key ? "active" : ""} aria-selected={category === key} onClick={() => setCategory(key)}>{labels[language][key]}</button>)}</div></div>
     {cards.length === 0 ? <p className="science-empty">{labels[language].noResults}</p> : <div className="science-grid">{cards.map((definition) => { const id = definition.id; const current = values[id]; const result = models[id](...current); return <article className="science-card tool-card" key={id} id={`science-${id}`} data-science-id={id} data-selected={selected === id} onClick={(event) => { const target = event.target as HTMLElement; if (!target.closest("input,button,a,summary")) window.location.hash = `science=${id}`; }}>
       {!experiment && <><div className="science-card-heading"><span className="science-card-index">{String(scienceCatalog.indexOf(definition) + 1).padStart(2, "0")}</span><span className="science-card-category">{labels[language][definition.category]}</span><a href={`#science=${id}`} aria-label={definition.title[language]} className="science-card-link">↗</a></div><h2>{definition.title[language]}</h2><p className="science-description">{definition.description[language]}</p></>}<Formula block={false}>{equations[id]}</Formula><details><summary>{labels[language].assumptions}</summary><p>{definition.assumptions[language]}</p></details>
       <MeaningfulVisual id={id} result={result} language={language} />
-      <div className="science-controls">{definition.parameters.map((parameter, index) => <label key={parameter.key}><span>{parameter.symbol} <small>({parameter.unit})</small><span className="science-parameter-value">{fmt(current[index], language)}</span></span><input data-science-param={parameter.key} aria-label={`${parameter.symbol} (${parameter.unit})`} type="range" min={parameter.min} max={parameter.max} step={parameter.step} value={current[index]} onChange={(event) => { setParameter(id, index, Number(event.target.value)); window.location.hash = `science=${id}`; }} /></label>)}</div>
+      <div className="science-controls">{definition.parameters.map((parameter, index) => <label key={parameter.key}><span>{parameter.symbol} <small>({unitLabel(parameter.unit, language)})</small><span className="science-parameter-value">{fmt(current[index], language)}</span></span><input data-science-param={parameter.key} aria-label={`${parameter.symbol} (${unitLabel(parameter.unit, language)})`} type="range" min={parameter.min} max={parameter.max} step={parameter.step} value={current[index]} onChange={(event) => { setParameter(id, index, Number(event.target.value)); window.location.hash = `science=${id}`; }} /></label>)}</div>
       <div className="science-results" data-science-result><strong>{labels[language].result}</strong>{resultLabels(id, language).map(([label, unit, key]) => <span key={key}><b>{label}</b> {finite(result.values[key]) ? fmt(result.values[key], language) : labels[language].tir}{unit ? ` ${unit}` : ""}</span>)}</div><button type="button" className="science-reset" onClick={() => setValues((currentValues) => ({ ...currentValues, [id]: definition.parameters.map((parameter) => parameter.initial) }))}>{labels[language].reset}</button>
     </article>; })}</div>}
   </fieldset></section>;

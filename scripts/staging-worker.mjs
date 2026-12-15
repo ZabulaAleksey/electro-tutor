@@ -1,4 +1,4 @@
-import { localeRedirect } from "./locale-edge.mjs";
+import { localeRedirect, translatedStagingPath } from "./locale-edge.mjs";
 import routes from "./accepted-routes.json" with { type: "json" };
 
 const encoder = new TextEncoder();
@@ -34,7 +34,8 @@ export default {
     if (/^\/(?:ru|uk|en)\/(?:topics|solutions)(?:\/|$)/i.test(url.pathname)) {
       return new Response(null, { status: 404, headers });
     }
-    const redirect = localeRedirect(request, [...routes.paired, "/classroom/"]);
+    const path = url.pathname.endsWith("/") ? url.pathname : url.pathname + "/";
+    const redirect = localeRedirect(request, translatedStagingPath(path) ? [path] : routes.paired);
     if (redirect) {
       for (const [key, value] of Object.entries(headers)) redirect.headers.set(key, value);
       return redirect;

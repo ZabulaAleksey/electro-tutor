@@ -25,3 +25,9 @@ export function localeRedirect(request, routes, base = "/") {
     Location: url.href, "Cache-Control": "private, no-store", Vary: "Cookie, Accept-Language",
   } });
 }
+
+// Staging experiments are available in all three locales, independently of the release allowlist.
+export function translatedStagingPath(path) {
+  return path === "/classroom/" || path === "/micro-labs/" ||
+    /^\/interactive\/experiments\/(?:micro|science)\/[a-z0-9-]+\/$/.test(path);
+}

@@ -1,4 +1,5 @@
 ---
+import { experiments } from "../learning/experiment-routes";
 import routes from "../../scripts/accepted-routes.json";
 import DirectorySearch from "./DirectorySearch.astro";
 import TopicCover from "../catalogue/TopicCover";
@@ -25,9 +26,23 @@ const englishCards: Record<string, {title:string; description:string; subject:st
   "advanced:star-neutral": { title: "Unbalanced star connection", description: "Compare phasors with and without a neutral conductor.", subject: "Three-phase circuits" },
   "advanced:circular-diagram": { title: "Circle diagram", description: "Plot the input current locus of a two-port network.", subject: "AC circuits" },
 };
+if (import.meta.env.PUBLIC_STAGING === "true" && language === "en") {
+  const subjects = {
+    dc: "DC circuits", ac: "AC circuits", three: "Three-phase circuits", transient: "Transients",
+    electronics: "Electronics", control: "Control systems", drive: "Electric drives", waves: "Waves",
+    math: "Mathematics", mechanics: "Mechanics", fluids: "Fluid mechanics", thermo: "Thermodynamics", optics: "Optics",
+  };
+  for (const entry of experiments) {
+    englishCards[entry.family + ":" + entry.model.id] = {
+      title: entry.model.title.en,
+      description: entry.family === "micro" ? entry.model.assumption.en : entry.model.description.en,
+      subject: subjects[entry.model.category],
+    };
+  }
+}
 const locale = language === "en" ? "ru" : language;
 const entries = (home ? showcaseLaboratories : catalogueItems)
-  .filter(lab => (language !== "en" && import.meta.env.PUBLIC_STAGING === "true") || routes.paired.includes(lab.href))
+  .filter(lab => (import.meta.env.PUBLIC_STAGING === "true" && (language !== "en" || Object.hasOwn(englishCards, lab.id))) || routes.paired.includes(lab.href))
   .filter(lab => lab.available && (!micro || lab.source !== "advanced"))
   .map((lab, index) => {
     const scienceGroup = scienceGroups.get(lab.id);

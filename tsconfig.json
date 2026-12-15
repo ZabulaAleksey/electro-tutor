@@ -1,5 +1,5 @@
 {
   "extends": "astro/tsconfigs/strict",
   "include": [".astro/types.d.ts", "**/*"],
-  "exclude": ["dist", "node_modules", "worktrees", "android/build"]
+  "exclude": ["dist", ".staging-dist", ".wrangler", "node_modules", "worktrees", "android/build"]
 }

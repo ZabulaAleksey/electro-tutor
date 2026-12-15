@@ -1,6 +1,16 @@
 # Этапы Electro Tutor — active local track
 
-- Stage ID: ET-TRAJ-01
+- Stage ID: ET-SF-01
+
+## ET-SF-01 — Staging First
+
+- Status: verified
+- Scope и DAG — [SF-01…04](../specs/features/pre-deploy-quality-gates.spec.md). Снимок → изоляция → отдельные сборки → браузер и HTTP → интеграция в main. Публикация Production и развёртывание серверных сервисов за пределами этого этапа.
+- Evidence — [TESTING](TESTING.md#et-sf-01--staging-first), [реестр](../scripts/accepted-routes.json), [CI ветки 3d844178](https://github.com/ZabulaAleksey/electro-tutor/actions/runs/49521450507). Проверены системный DNS, Chrome, обнаружение Skill, изолированный backend и CI без публикации.
+- Blockers: none
+- SF-INTEGRATE — владелец разрешил слияние feature/staging-first (3d844178) в main (ced9d20e) без выпуска. Контроль после слияния — [lab-eval на main](https://github.com/ZabulaAleksey/electro-tutor/actions/workflows/lab-eval.yml?query=branch%3Amain), неизменные Pages 24c03b0f и зеркало 8235102288. Публикующий pages.yml остаётся disabled_manually.
+- SF-PROD (вне текущей задачи) — для отдельного выпуска пройти приёмку точного SHA по SF-03, включая backend:check и verify:full. Разрешение владельца на конкретную версию и цели публикации обязательно. Merge такого разрешения не даёт. Траектоид остаётся на Staging до отдельного решения.
+- NEXT: none
 
 ## ET-TRAJ-01 — Построение траектоида
 

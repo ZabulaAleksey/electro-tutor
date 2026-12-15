@@ -29,6 +29,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify Staging First without deployment credentials
+        run: |
+          pnpm check:ci-workflow
+          pnpm exec vitest run scripts/staging-first.test.mjs scripts/ci-workflow-contract.test.mjs
+
       - name: Verify topology commands and JSON roundtrip
         run: pnpm eval:topology
 
@@ -48,8 +53,10 @@ jobs:
           ASTRO_PREVIEW_BACKGROUND: "0"
           PUBLIC_EDUCATION_MODE: "true"
         run: |
-          pnpm build
-          pnpm exec playwright test --config playwright.lab-acceptance.config.ts
+          SITE_URL=https://electrotutor.org BASE_PATH=/ pnpm build
+          pnpm test:e2e:production-smoke
+          pnpm check:staging
+          BUILD_OUTPUT_DIR=.staging-dist PUBLIC_STAGING=true SITE_URL=https://staging.electrotutor.org pnpm exec playwright test --config playwright.lab-acceptance.config.ts
 
       - name: Upload browser evidence
         if: always()

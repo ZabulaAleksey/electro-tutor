@@ -1,5 +1,9 @@
 # Дорожная карта Electro Tutor
 
+## Staging First · ET-SF-01
+
+[Контракт](../specs/features/pre-deploy-quality-gates.spec.md) · [границы окружений](ARCHITECTURE.md#staging-first--et-sf-01) · [приёмка и открытые условия](STAGES.md).
+
 ## Графовое редактирование и расчёт схем · ET-CG
 
 [Контракт и зависимости](../specs/features/circuit-point-editing.spec.md) и [состояние исполнения](STAGES.md#et-cg-01--графовое-редактирование-и-расчёт-схем).

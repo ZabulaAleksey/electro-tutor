@@ -18,6 +18,10 @@ const education = env.PUBLIC_EDUCATION_MODE === "true";
 const mvp = !education && mvpMode(env.PUBLIC_MVP_MODE);
 const site = normalizeSiteOrigin(env.SITE_URL || "https://electrotutor.example");
 const base = normalizeBasePath(env.BASE_PATH);
+const staging = env.PUBLIC_STAGING === "true";
+if (staging && (!education || site !== "https://staging.electrotutor.org" || base !== "/" || env.BUILD_OUTPUT_DIR !== ".staging-dist")) {
+  throw new Error("Invalid Staging target");
+}
 const indexable = indexableBuild(site, base, education);
 
 const lightThemeStyles = {
@@ -56,7 +60,8 @@ export default defineConfig({
     react(), mdx(),
     ...(indexable ? [sitemap({ filter: page => isSearchPage(new URL(page).pathname, restrictedEducationPaths) })] : []),
     ...(mvp ? [releaseHeadersIntegration(base), mvpWorkerIntegration(base)] : []),
-    ...(education ? [educationRoutesIntegration, educationReleaseIntegration(base, indexable)] : []),
+    ...(education ? [educationRoutesIntegration] : []),
+    ...(education && !staging ? [educationReleaseIntegration(base, indexable)] : []),
   ],
   build: {
     format: "directory",

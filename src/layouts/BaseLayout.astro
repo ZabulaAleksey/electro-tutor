@@ -32,7 +32,7 @@ const indexable = import.meta.env.PUBLIC_SEARCH_INDEXABLE === "true" && !noindex
 const manifestPath = withBasePath("/manifest.webmanifest");
 const iconPath = withBasePath("/icons/potential.svg");
 const webFontScriptPath = withBasePath("/scripts/web-font.js");
-const serviceWorkerPath = withBasePath("/sw.js");
+const serviceWorkerPath = import.meta.env.PUBLIC_STAGING === "true" ? "" : withBasePath("/sw.js");
 const webFontStylesheet = "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap";
 const education = import.meta.env.PUBLIC_EDUCATION_MODE === "true";
 const publicApiOrigin = import.meta.env.PUBLIC_API_ORIGIN || "";
@@ -42,6 +42,13 @@ const primaryLinks = [
   { id: "board", path: "/board/", label: { ru: "Интерактивная доска", uk: "Інтерактивна дошка" } },
 ];
 const footerLinks = [
+  ...(import.meta.env.PUBLIC_STAGING === "true" ? [
+    { path: "/account/", label: language === "ru" ? "Аккаунт" : "Обліковий запис" },
+    { path: "/classroom/", label: language === "ru" ? "Класс" : "Клас" },
+    { path: "/lesson/", label: "Урок" },
+    { path: "/services/", label: language === "ru" ? "Услуги" : "Послуги" },
+    { path: "/my-services/", label: language === "ru" ? "Мои услуги" : "Мої послуги" },
+  ] : []),
   ...learningSections.slice(0, 2).map(item => ({ path: item.path, label: item.label[language] })),
   { path: "/contacts/", label: language === "ru" ? "Контакты" : "Контакти" },
   ...(education ? [

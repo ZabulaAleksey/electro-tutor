@@ -278,13 +278,13 @@ export default function RollingLab({ language }: { language: Language }) {
       <h2>{t.input}</h2>
       <p className="rolling-hint">{t.hint}</p>
       <div className="rolling-actions">
-        <button type="button" data-rolling-preset="line" aria-pressed={isLine}
+        <button type="button" disabled={!ready} data-rolling-preset="line" aria-pressed={isLine}
           onClick={() => update({ ...input, trace: { kind: "stroke", points: [[-1, 0], [1, 0]] } })}>{t.line}</button>
-        {(["arc", "s-bend"] as const).map(preset => <button key={preset} type="button" data-rolling-preset={preset}
+        {(["arc", "s-bend"] as const).map(preset => <button key={preset} type="button" disabled={!ready} data-rolling-preset={preset}
           aria-pressed={source === preset} onClick={() => update({ ...input, trace: { kind: "preset", preset } })}>
           {t[preset]}
         </button>)}
-        <button type="button" onClick={() => update({ ...input, trace: { kind: "stroke", points: [] } })}>{t.clear}</button>
+        <button type="button" disabled={!ready} onClick={() => update({ ...input, trace: { kind: "stroke", points: [] } })}>{t.clear}</button>
       </div>
       <RollingDrawing label={t.draw} points={points} onStart={invalidateRun} onDraw={drawTrace} />
       <div className="rolling-fields">

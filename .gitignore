@@ -27,3 +27,6 @@ transient-core/target/
 # Reproducible Android debug outputs and local-only debug signing key.
 android/build/
 android/local.properties
+
+.wrangler/
+.staging-dist/

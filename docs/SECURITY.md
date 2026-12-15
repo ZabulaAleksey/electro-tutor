@@ -1,5 +1,11 @@
 # Безопасность и границы доверия
 
+## ET-SF-01 — Закрытый Staging
+
+Единственный origin — HTTPS staging.electrotutor.org. HTTP Basic с отдельным случайным 256-битным паролем, логин `staging`. При отсутствии секрета доступ закрыт. Worker отдаёт 401 до обращения к ASSETS, удаляет входящие заголовки при чтении файлов, запрещает запись и серверные пути, задаёт no-store и noindex. Для браузера действует CSP с connect-src self, отсутствует offline-регистрация. Прямые адреса Worker и preview выключены. Нет общих cookie, API origin, DB, R2, KV или служебных привязок.
+
+Секрет установлен в Cloudflare Worker Secrets. Локальная копия — Windows DPAPI в игнорируемом .tools/staging.credential.xml, доступна только исходной учётной записи Windows на этой машине. Не добавлять её в Git, артефакты и логи. Для ротации заменить STAGING_PASSWORD в Worker и зашифрованную копию. Доступ общий, индивидуального аудита и MFA нет. Не использовать реальные персональные данные. Код публичного репозитория и исторические Preview не являются приватным хранилищем.
+
 ## Исправление аудита зависимостей · ET-DEP-20261117
 
 Актуальные версии закреплены в pnpm lockfile. Исправлены находки Astro (GHSA-mpr7-6m5w-76rw, GHSA-mh32-jxcr-mh9f, GHSA-r3h5-4585-7x3w), KaTeX (GHSA-238p-pmpm-9mq7), Vitest mocker (GHSA-qxg6-89mg-rqv8, GHSA-xp26-3454-mjgp), smol-toml (GHSA-r4xh-jqrq-34v2), fast-uri (GHSA-w74x-v6f9-j3xg, GHSA-xhq7-xmqj-769h, GHSA-wjr9-j795-jxcr, GHSA-333x-w4r6-6crp) и minimatch (GHSA-g3hv-75wg-m249).

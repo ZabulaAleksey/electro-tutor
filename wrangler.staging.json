@@ -1,6 +1,6 @@
 {
   "name": "electrotutor-staging",
-  "main": "scripts/staging-worker.mjs",
+  "main": "scripts/staging-access-worker.mjs",
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
   "preview_urls": false,

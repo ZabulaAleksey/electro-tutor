@@ -8,7 +8,7 @@ async function allowed(header, password) {
   return new Uint8Array(a).reduce((diff, byte, i) => diff | (byte ^ expected[i]), 0) === 0;
 }
 
-export default {
+export const stagingWorker = (authorize, denial) => ({
   async fetch(request, env) {
     const url = new URL(request.url);
     const headers = {
@@ -19,10 +19,8 @@ export default {
       "X-Frame-Options": "DENY",
     };
     if (url.origin !== "https://staging.electrotutor.org") return new Response(null, { status: 404, headers });
-    if (!await allowed(request.headers.get("Authorization"), env.STAGING_PASSWORD)) {
-      return new Response(null, {
-        status: 401, headers: { ...headers, "WWW-Authenticate": 'Basic realm="ElectroTutor Staging"' },
-      });
+    if (!await authorize(request, env)) {
+      return new Response(null, { status: denial.status, headers: { ...headers, ...denial.headers } });
     }
     if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405, headers });
     if (/^\/(?:api|auth|checkout|payments|sw\.js|sitemap[^/]*\.xml)(?:\/|$)/i.test(url.pathname)) {
@@ -34,4 +32,10 @@ export default {
     for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
     return response;
   },
-};
+});
+
+// Password-protected entry retained for the rollback contract.
+export default /* @__PURE__ */ stagingWorker(
+  (request, env) => allowed(request.headers.get("Authorization"), env.STAGING_PASSWORD),
+  { status: 401, headers: { "WWW-Authenticate": 'Basic realm="ElectroTutor Staging"' } },
+);

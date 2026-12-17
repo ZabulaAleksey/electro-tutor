@@ -41,6 +41,9 @@ importers:
       astro:
         specifier: ^7.4.7
         version: 7.4.7(@types/node@24.13.3)(esbuild@0.28.1)(yaml@2.9.0)
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
       katex:
         specifier: ^0.18.2
         version: 0.18.2
@@ -2317,6 +2320,9 @@ packages:
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -6225,6 +6231,8 @@ snapshots:
   is-url-superb@4.0.0: {}
 
   isexe@2.0.0: {}
+
+  jose@6.3.1: {}
 
   js-tokens@4.0.0: {}
 

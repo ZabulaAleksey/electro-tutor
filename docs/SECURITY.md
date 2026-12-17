@@ -2,9 +2,11 @@
 
 ## ET-SF-01 — Закрытый Staging
 
-Единственный origin — HTTPS staging.electrotutor.org. HTTP Basic с отдельным случайным 256-битным паролем, логин `staging`. При отсутствии секрета доступ закрыт. Worker отдаёт 401 до обращения к ASSETS, удаляет входящие заголовки при чтении файлов, запрещает запись и серверные пути, задаёт no-store и noindex. Для браузера действует CSP с connect-src self, отсутствует offline-регистрация. Прямые адреса Worker и preview выключены. Нет общих cookie, API origin, DB, R2, KV или служебных привязок.
+Единственный origin — https://staging.electrotutor.org. Cloudflare Access защищает все пути. Приложение ElectroTutor Staging принимает только One-time PIN. Единственная политика Allow — ElectroTutor Admin Only с точным email владельца и обязательным методом OTP. Она общая с Admin, изменение её правил затронет оба приложения. Не включать Bypass, другие способы входа, workers.dev или preview.
 
-Секрет установлен в Cloudflare Worker Secrets. Локальная копия — Windows DPAPI в игнорируемом .tools/staging.credential.xml, доступна только исходной учётной записи Windows на этой машине. Не добавлять её в Git, артефакты и логи. Для ротации заменить STAGING_PASSWORD в Worker и зашифрованную копию. Доступ общий, индивидуального аудита и MFA нет. Не использовать реальные персональные данные. Код публичного репозитория и исторические Preview не являются приватным хранилищем.
+В версии с Access Worker проверяет Cf-Access-Jwt-Assertion через jose и JWKS фиксированного издателя. Проверяются RS256, issuer, AUD именно Staging, срок, тип app и наличие email. При ошибке проверки или загрузки ключей запрос отклоняется. Заголовок с адресом, cookie и пароль сами по себе прав не дают. ASSETS получает только URL и метод. Сохраняются no-store, noindex, CSP, запреты записи, серверных путей и offline-регистрации. Текущая фаза переключения — [STAGES](STAGES.md).
+
+**Откат SF-02a.** Сохранить STAGING_PASSWORD для прежней версии и защищённую копию Windows DPAPI вне Git. Проверить текущую версию командой `pnpm dlx wrangler@4.123.0 deployments status --config wrangler.staging.json`. Если уже переключились, при действующем Access выполнить `pnpm dlx wrangler@4.123.0 rollback d1e192d6-69a9-4a52-a993-706d8215ac62 --config wrangler.staging.json`. Проверить после PIN ответы Basic 401 без пароля и 200 с ним. Только затем для полного возврата снять защиту Access исключительно с ElectroTutor Staging, сохранив общую политику. Повторить 401/200 и проверку выключенных прямых адресов. Если Basic не подтверждён, оставить Access включённым. При повторном создании приложения заново сверить AUD.
 
 ## Исправление аудита зависимостей · ET-DEP-20261117
 

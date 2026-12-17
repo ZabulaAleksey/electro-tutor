@@ -1,3 +1,4 @@
+import { localeRedirect } from "./locale-edge.mjs";
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -9,7 +10,7 @@ export function edgeRoutes(base='/') {
   return {version:1,include:[p('/uk'),`${p('/uk')}/*`,p('/ru/interactive'),`${p('/ru/interactive')}/*`],exclude:[]};
 }
 
-export function edgeWorkerSource({html,headers:headerText,search}) {
+export function edgeWorkerSource({html,headers:headerText,search,locale}) {
   const lines=headerText.trimStart().split(/\r?\n/), headers={};
   assert.equal(lines[0],'/*','Edge policy requires the generated global header block first');
   for(const line of lines.slice(1)) {
@@ -19,6 +20,10 @@ export function edgeWorkerSource({html,headers:headerText,search}) {
   }
   for(const key of ['Content-Security-Policy','X-Content-Type-Options','X-Frame-Options','Referrer-Policy','Permissions-Policy']) assert.ok(headers[key],`Edge policy requires ${key}`);
   Object.assign(headers,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':searchNoindex,'X-ElectroTutor-Route-Guard':'v1'});
+  if (locale) return `const BODY=${JSON.stringify(html)},HEADERS=${JSON.stringify(headers)},SEARCH=${JSON.stringify(search)},LOCALE=${JSON.stringify(locale)};
+${localeRedirect}
+${searchMetadataResponse}
+export default {fetch(request,env){return localeRedirect(request,LOCALE.paths,LOCALE.base) ?? searchMetadataResponse(request,env.ASSETS,SEARCH) ?? new Response(request.method==="HEAD"?null:BODY,{status:404,headers:HEADERS});}};`;
   if (search) return `const BODY=${JSON.stringify(html)},HEADERS=${JSON.stringify(headers)},SEARCH=${JSON.stringify(search)};\n${searchMetadataResponse}\nexport default {fetch(request,env){return searchMetadataResponse(request,env.ASSETS,SEARCH) ?? new Response(request.method==='HEAD'?null:BODY,{status:404,headers:HEADERS});}};\n`;
   return `const BODY=${JSON.stringify(html)},HEADERS=${JSON.stringify(headers)};\nexport default {fetch(request){return new Response(request.method==='HEAD'?null:BODY,{status:404,headers:HEADERS});}};\n`;
 }

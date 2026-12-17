@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import "./Classroom.css";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 import { getLocale } from "../i18n";
 import { createMeetingProvider } from "../classroom/create-meeting-provider";
 import {
@@ -19,10 +19,10 @@ function safeRoom(value: string) {
 }
 
 function newRoom() {
-  return `lesson-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  return `lesson-${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
-export default function Classroom({ language }: { language: Language }) {
+export default function Classroom({ language }: { language: LocaleCode }) {
   const t = getLocale(language).classroom;
   const host = useRef<HTMLDivElement>(null);
   const provider = useRef<ReturnType<typeof createMeetingProvider> | null>(null);

@@ -1,9 +1,10 @@
 ---
+import { localePath } from "../../site-path";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import LegacyCircularRoute from "../../components/LegacyCircularRoute";
 import "../../components/CircularDiagram.css";
 import "../../components/CircularDiagramMath.css";
-import type { Language } from "../../types";
+import type { LocaleCode } from "../../types";
 import { getLocale } from "../../i18n";
 import "../../components/StarNeutralLab.css";
 import "../../components/TransmissionLineLab.css";
@@ -11,11 +12,11 @@ import LaboratoryDirectory from "../../components/LaboratoryDirectory.astro";
 import { contentCopy } from "../../learning/navigation-copy";
 
 export function getStaticPaths() {
-  return [{ params: { lang: "ru" } }, { params: { lang: "uk" } }];
+  return [{ params: { lang: "en" as const } }, { params: { lang: "ru" } }, { params: { lang: "uk" } }];
 }
-const language = Astro.params.lang as Language;
+const language = Astro.params.lang as LocaleCode;
 const copy = getLocale(language);
-const title = contentCopy[language].labs;
+const title = language === "en" ? "Laboratories" : contentCopy[language].labs;
 ---
 
 <BaseLayout
@@ -26,5 +27,6 @@ const title = contentCopy[language].labs;
   alternatePath="/interactive/"
 >
   <LaboratoryDirectory {language} />
+  {import.meta.env.PUBLIC_STAGING === "true" && language !== "en" && <a class="editorial-action" href={localePath(language, "/interactive/circuit-editor/")}>{language === "ru" ? "Редактор схем" : "Редактор схем"}</a>}
   <LegacyCircularRoute client:load {language} />
 </BaseLayout>

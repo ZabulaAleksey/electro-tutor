@@ -1,12 +1,19 @@
 ---
+import StagingDesign from "./StagingDesign.astro";
 import LaboratoryDirectory from "./LaboratoryDirectory.astro";
 import HomeExamples from "./HomeExamples.astro";
 import { localePath, withBasePath } from "../site-path";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 import "../editorial-home.css";
 
-const { language } = Astro.props as { language: Language };
+const { language } = Astro.props as { language: LocaleCode };
 const text = {
+  en: {
+    title: "Electrical engineering", titleEnd: "in practice",
+    description: "Choose an experiment and see how circuit parameters affect currents, voltages and phasors.",
+    heroAlt: "Wirewound resistor and test leads on a lab bench",
+    explore: "Explore laboratories",
+  },
   ru: {
     title: "Электротехника", titleEnd: "на практике",
     description: "Выберите тему, соберите схему и проследите, как меняются токи, напряжения и графики.",
@@ -23,6 +30,7 @@ const text = {
 const image = (name: string, width: number) => withBasePath(`/panoramas/${name}-${width}.webp`);
 const srcset = (name: string) => [640, 1280, 1920].map(width => `${image(name, width)} ${width}w`).join(", ");
 ---
+{import.meta.env.PUBLIC_STAGING === "true" && <StagingDesign {language} />}
 <div class="editorial-home">
   <section class="editorial-hero" aria-labelledby="editorial-title">
     <div class="editorial-hero-copy">
@@ -33,6 +41,6 @@ const srcset = (name: string) => [640, 1280, 1920].map(width => `${image(name, w
     <img class="editorial-hero-image" src={image("dc", 1280)} srcset={srcset("dc")}
       sizes="(max-width: 740px) 100vw, 58vw" width="1280" height="720" alt={text.heroAlt} fetchpriority="high" />
   </section>
-  <HomeExamples {language} />
+  {import.meta.env.PUBLIC_STAGING === "true" && language !== "en" && <HomeExamples {language} />}
   <LaboratoryDirectory {language} home />
 </div>

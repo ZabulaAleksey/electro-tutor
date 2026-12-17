@@ -4,7 +4,7 @@ const CACHE = `${CACHE_PREFIX}v2`;
 const SCOPE_URL = new URL("./", self.registration.scope);
 const withBase = (path = "") => new URL(path.replace(/^\/+/, ""), SCOPE_URL).pathname;
 const CORE = [
-  withBase(),
+  withBase("en/"),
   withBase("ru/"),
   withBase("uk/"),
   withBase("offline.html"),
@@ -28,7 +28,7 @@ const PRIVATE_PATH_PREFIXES = ["api", "auth", "checkout", "payments"].map(withBa
 
 function isPublicSameOriginRequest(request) {
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return false;
+  if (url.pathname === withBase() || url.origin !== self.location.origin) return false;
   return !PRIVATE_PATH_PREFIXES.some(
     (prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`),
   );

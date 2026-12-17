@@ -6,18 +6,19 @@ import { stories } from "../../showcase/catalog";
 import { microLabs } from "../../showcase/micro-catalog";
 
 export function getStaticPaths() {
-  return [{ params: { lang: "ru" as const } }, { params: { lang: "uk" as const } }];
+  return [{ params: { lang: "en" as const } }, { params: { lang: "ru" as const } }, { params: { lang: "uk" as const } }];
 }
 
 const { lang: language } = Astro.params;
-const title = language === "ru" ? "Электротехника на практике" : "Електротехніка на практиці";
-const description = language === "ru" ? "Интерактивные лаборатории и доска ElectroTutor." : "Інтерактивні лабораторії та дошка ElectroTutor.";
+const title = language === "en" ? "Electrical engineering in practice" : language === "ru" ? "Электротехника на практике" : "Електротехніка на практиці";
+const description = language === "en" ? "Explore circuits, compare phasors and draw on an interactive board." : language === "ru" ? "Интерактивные лаборатории и доска ElectroTutor." : "Інтерактивні лабораторії та дошка ElectroTutor.";
 const legacy = {
-  "#learning-contents": localePath(language, "/topics/"),
+  ...(import.meta.env.PUBLIC_STAGING === "true" && language !== "en" ? {
   "#labs": localePath(language, "/interactive/"),
   "#tools": localePath(language, "/tools/"),
   ...Object.fromEntries(stories.map(({ id }) => [`#story=${id}`, localePath(language, `/showcase/#story=${id}`)])),
   ...Object.fromEntries(microLabs.map(({ id }) => [`#micro=${id}`, localePath(language, `/micro-labs/#micro=${id}`)])),
+  } : {}),
 };
 ---
 <BaseLayout title={`${title} — ElectroTutor`} {description} {language} active="home" alternatePath="/">

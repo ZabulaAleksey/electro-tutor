@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import CircularDiagram from "./CircularDiagram";
 import { CIRCULAR_DIAGRAM_DEFAULTS } from "../models/circular-diagram-state";
 import { localePath } from "../site-path";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 
-export default function LegacyCircularRoute({ language }: { language: Language }) {
+export default function LegacyCircularRoute({ language }: { language: LocaleCode }) {
   const [show, setShow] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(location.search);

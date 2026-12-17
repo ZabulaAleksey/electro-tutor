@@ -1,5 +1,5 @@
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useState } from "react";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 import { localePath } from "../site-path";
 import { readExperimentDraft, writeExperimentDraft } from "../learning/experiment-draft";
 import ToolCard from "../components/ToolCard";
@@ -15,14 +15,14 @@ const CachedFormula = memo(Formula);
 type CardState = { a: number; b: number; time: number };
 const initial = (lab: MicroLab): CardState => ({ a: lab.parameters[0].initial, b: lab.parameters[1].initial, time: 1 });
 
-export function LiveParameter({ spec, value, language, onChange }: { spec: LiveParameterSpec; value: number; language: Language; onChange: (value: number) => void }) {
+export function LiveParameter({ spec, value, language, onChange }: { spec: LiveParameterSpec; value: number; language: LocaleCode; onChange: (value: number) => void }) {
   const label = `${spec.symbol}, ${spec.unit}`;
   return <label className="micro-parameter"><span>{label}<span className="micro-value">{formatEngineeringNumber(value, language)}</span></span><input style={{"--fill":`${(value-spec.min)/(spec.max-spec.min)*100}%`} as CSSProperties} type="range" aria-label={label} min={spec.min} max={spec.max} step={spec.step} value={value} onChange={event => onChange(Number(event.target.value))} /></label>;
 }
-export function TimeController({ time, max, language, onChange }: { time: number; max: number; language: Language; onChange: (value: number) => void }) {
+export function TimeController({ time, max, language, onChange }: { time: number; max: number; language: LocaleCode; onChange: (value: number) => void }) {
   return <label className="micro-time"><span>{microCopy[language].time}<span className="micro-value" data-micro-time>{formatEngineeringNumber(time, language)}</span></span><input style={{"--fill":`${time/max*100}%`} as CSSProperties} aria-label={microCopy[language].time} type="range" min={0} max={max} step={max / 100} value={time} onChange={event => onChange(Number(event.target.value))} /></label>;
 }
-const MicroLabCard = memo(function MicroLabCard({ lab, state, language, selected, update, standalone = false }: { standalone?: boolean; lab: MicroLab; state: CardState; language: Language; selected: boolean; update: (id: string, state: CardState) => void }) {
+const MicroLabCard = memo(function MicroLabCard({ lab, state, language, selected, update, standalone = false }: { standalone?: boolean; lab: MicroLab; state: CardState; language: LocaleCode; selected: boolean; update: (id: string, state: CardState) => void }) {
   const [expanded, setExpanded] = useState(false), [paper,setPaper] = useState(false);
   const copy = microCopy[language], view = useMemo(() => microModel(lab.model, state.a, state.b, state.time), [lab.model, state.a, state.b, state.time]);
   function parameter(key: "a" | "b", value: number) {
@@ -38,19 +38,19 @@ const MicroLabCard = memo(function MicroLabCard({ lab, state, language, selected
     {view.timeMax !== undefined && <TimeController time={view.time} max={view.timeMax} language={language} onChange={time => update(lab.id, { ...state, time })} />}
     <div className="micro-formula"><CachedFormula>{localizeLatexNumbers(view.formula,language)}</CachedFormula></div>
     <details className="micro-assumption"><summary>{copy.reference}</summary><p>{lab.assumption[language]}</p></details>
-    <footer><button type="button" onClick={() => update(lab.id, initial(lab))}>{copy.reset} ↺</button><button type="button" className="micro-explore" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded ? (language==="ru"?"Свернуть":"Згорнути") : (language==="ru"?"Исследовать":"Дослідити")} {expanded ? "↑" : "→"}</button></footer>
-    {expanded && <button type="button" className="engineering-grid-toggle" aria-pressed={paper} onClick={()=>setPaper(v=>!v)}>{language==="ru"?"Миллиметровая сетка · экранный режим":"Міліметрова сітка · екранний режим"}</button>}
+    <footer><button type="button" onClick={() => update(lab.id, initial(lab))}>{copy.reset} ↺</button><button type="button" className="micro-explore" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded ? (language==="en"?"Collapse":language==="ru"?"Свернуть":"Згорнути") : (language==="en"?"Explore":language==="ru"?"Исследовать":"Дослідити")} {expanded ? "↑" : "→"}</button></footer>
+    {expanded && <button type="button" className="engineering-grid-toggle" aria-pressed={paper} onClick={()=>setPaper(v=>!v)}>{language==="en"?"Millimetre grid · screen view":language==="ru"?"Миллиметровая сетка · экранный режим":"Міліметрова сітка · екранний режим"}</button>}
     {expanded && lab.model === "filter" && <BodeView tau={state.b/1000} language={language} />}
-    {expanded && lab.route && <a className="micro-material" href={localePath(language,lab.route)}>{copy.material} ↗</a>}
+    {expanded && lab.route && (language !== "en" || lab.route !== "/interactive/transmission-line/") && <a className="micro-material" href={localePath(language,lab.route)}>{copy.material} ↗</a>}
   </article>;
 });
 
 const homeLabIds = ["ohm-law", "rlc-resonance", "capacitor-charge", "three-phase-star", "diode-operating-point", "first-order-step"];
 
-function HomeMicroLabCard({ lab, language }: { lab: MicroLab; language: Language }) {
+function HomeMicroLabCard({ lab, language }: { lab: MicroLab; language: LocaleCode }) {
   const state = initial(lab);
   const view = useMemo(() => microModel(lab.model, state.a, state.b, state.time), [lab.model, state.a, state.b, state.time]);
-  return <ToolCard title={lab.title[language]} category={microGroups[lab.category][language]} href={localePath(language,`/micro-labs/#micro=${lab.id}`)} action={language==="ru"?"Открыть эксперимент":"Відкрити експеримент"} className="micro-card micro-preview-card" id={lab.id}><div className="micro-visual-pair"><CircuitView lab={lab} a={state.a} b={state.b} language={language}/><LivePlot view={view} language={language}/></div></ToolCard>;
+  return <ToolCard title={lab.title[language]} category={microGroups[lab.category][language]} href={localePath(language,`/micro-labs/#micro=${lab.id}`)} action={language==="en"?"Open experiment":language==="ru"?"Открыть эксперимент":"Відкрити експеримент"} className="micro-card micro-preview-card" id={lab.id}><div className="micro-visual-pair"><CircuitView lab={lab} a={state.a} b={state.b} language={language}/><LivePlot view={view} language={language}/></div></ToolCard>;
 }
 
 function randomHomeLabs(previous: string | null): string[] {
@@ -64,7 +64,7 @@ function randomHomeLabs(previous: string | null): string[] {
   return picked;
 }
 
-export default memo(function MicroLabs({ language, home = false, focusSelected=false, experiment, legacySelection }: { language: Language; home?: boolean; focusSelected?: boolean; experiment?: string; legacySelection?: string }) {
+export default memo(function MicroLabs({ language, home = false, focusSelected=false, experiment, legacySelection }: { language: LocaleCode; home?: boolean; focusSelected?: boolean; experiment?: string; legacySelection?: string }) {
   const [homeSelection, setHomeSelection] = useState(homeLabIds);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -101,8 +101,9 @@ export default memo(function MicroLabs({ language, home = false, focusSelected=f
       const id = legacySelection ?? new URLSearchParams(location.hash.slice(1)).get("micro");
       if (!id || !microLabs.some(lab => lab.id === id)) {setSelected("");return;}
       setSelected(id); setCategory("all"); setQuery(""); setLimit(Math.max(14, microLabs.findIndex(lab => lab.id === id) + 1));
-      const link = document.querySelector<HTMLAnchorElement>("a[data-language-link]");
-      if (link) link.href = `${localePath(language === "ru" ? "uk" : "ru",focusSelected?"/micro-labs/":"/")}#micro=${id}`;
+      for (const link of document.querySelectorAll<HTMLAnchorElement>("a[data-language-link]")) {
+        link.hash = "micro=" + id;
+      }
       cancelAnimationFrame(frame); frame = requestAnimationFrame(() => document.getElementById(`micro-${id}`)?.scrollIntoView({ block: "center" }));
     }
     fromHash();
@@ -115,14 +116,14 @@ export default memo(function MicroLabs({ language, home = false, focusSelected=f
   </fieldset>;
   if (home) {
     const selectedLabs = homeSelection.map(id => microLabs.find(lab => lab.id === id)).filter((lab): lab is MicroLab => Boolean(lab));
-    return <section className="micro-labs section micro-labs-home" data-home-ready={ready} aria-busy={!ready} id="micro-labs" aria-labelledby="micro-heading"><div className="micro-heading"><div><span className="section-kicker">01 / MICRO LABS</span><h2 id="micro-heading">{language === "ru" ? "Мини-эксперименты" : "Мініексперименти"}</h2><p>{language === "ru" ? "Выберите модель и сразу перейдите к рабочему инструменту." : "Оберіть модель і одразу перейдіть до робочого інструмента."}</p></div><a className="micro-home-all" href={localePath(language, "/micro-labs/")}>{language === "ru" ? "Все Micro Labs" : "Усі Micro Labs"} ↗</a></div><div className="micro-grid" style={{visibility:ready?"visible":"hidden"}}>{selectedLabs.map(lab => <HomeMicroLabCard key={lab.id} lab={lab} language={language} />)}</div></section>;
+    return <section className="micro-labs section micro-labs-home" data-home-ready={ready} aria-busy={!ready} id="micro-labs" aria-labelledby="micro-heading"><div className="micro-heading"><div><span className="section-kicker">01 / MICRO LABS</span><h2 id="micro-heading">{language==="en"?"Mini experiments":language === "ru" ? "Мини-эксперименты" : "Мініексперименти"}</h2><p>{language==="en"?"Choose a model to open its interactive controls.":language === "ru" ? "Выберите модель и сразу перейдите к рабочему инструменту." : "Оберіть модель і одразу перейдіть до робочого інструмента."}</p></div><a className="micro-home-all" href={localePath(language, "/micro-labs/")}>{language==="en"?"All micro labs":language === "ru" ? "Все Micro Labs" : "Усі Micro Labs"} ↗</a></div><div className="micro-grid" style={{visibility:ready?"visible":"hidden"}}>{selectedLabs.map(lab => <HomeMicroLabCard key={lab.id} lab={lab} language={language} />)}</div></section>;
   }
   const groups: (MicroGroup | "all")[] = ["all", ...Object.keys(microGroups) as MicroGroup[]];
   return <fieldset disabled={!ready} aria-hidden={!ready} className="lab-hydration-guard"><section className="micro-labs section" id="micro-labs" aria-labelledby="micro-heading">
-    <div className="micro-heading"><div><span className="section-kicker">01 / INTERACTIVE MODELS</span><h2 id="micro-heading">{language === "ru" ? "Микролаборатории" : "Мікролабораторії"}</h2><p>{copy.intro}</p></div><span>{visible.length} / {microLabs.length}</span></div>
-    {focusSelected&&selected&&!legacySelection&&<a href="#" className="button">{language==="ru"?"Все MicroLabs":"Усі MicroLabs"} ←</a>}<div className="micro-toolbar" hidden={focusSelected&&!!selected}><label className="micro-search">{copy.search}<input type="text" placeholder={copy.search} value={query} onChange={event => { setQuery(event.target.value); setLimit(14); }} /></label><div className="micro-categories" role="tablist" aria-label="Micro Labs">{groups.map(group => <button type="button" role="tab" aria-selected={category === group} tabIndex={category === group ? 0 : -1} key={group} onClick={() => { setCategory(group); setLimit(14); }} onKeyDown={event => { if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return; event.preventDefault(); const index = groups.indexOf(group), next = event.key === "Home" ? 0 : event.key === "End" ? groups.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + groups.length) % groups.length; setCategory(groups[next]); (event.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus(); }}>{group === "all" ? copy.all : microGroups[group][language]}</button>)}</div></div>
+    <div className="micro-heading"><div><span className="section-kicker">01 / INTERACTIVE MODELS</span><h2 id="micro-heading">{language==="en"?"Micro labs":language === "ru" ? "Микролаборатории" : "Мікролабораторії"}</h2><p>{copy.intro}</p></div><span>{visible.length} / {microLabs.length}</span></div>
+    {focusSelected&&selected&&!legacySelection&&<a href="#" className="button">{language==="en"?"All micro labs":language==="ru"?"Все MicroLabs":"Усі MicroLabs"} ←</a>}<div className="micro-toolbar" hidden={focusSelected&&!!selected}><label className="micro-search">{copy.search}<input type="text" placeholder={copy.search} value={query} onChange={event => { setQuery(event.target.value); setLimit(14); }} /></label><div className="micro-categories" role="tablist" aria-label="Micro Labs">{groups.map(group => <button type="button" role="tab" aria-selected={category === group} tabIndex={category === group ? 0 : -1} key={group} onClick={() => { setCategory(group); setLimit(14); }} onKeyDown={event => { if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return; event.preventDefault(); const index = groups.indexOf(group), next = event.key === "Home" ? 0 : event.key === "End" ? groups.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + groups.length) % groups.length; setCategory(groups[next]); (event.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus(); }}>{group === "all" ? copy.all : microGroups[group][language]}</button>)}</div></div>
     <div className="micro-grid">{(focusSelected&&selected?visible.filter(lab=>lab.id===selected):visible.slice(0, limit)).map(lab => <MicroLabCard key={lab.id} lab={lab} state={states[lab.id]} language={language} selected={selected === lab.id} update={update} />)}</div>
     {!visible.length && <p role="status">{copy.empty}</p>}{visible.length > limit && <button type="button" className="micro-more" onClick={() => setLimit(value => value + 12)}>{copy.more}</button>}
-    <aside className="micro-advanced"><div><h3>{copy.advanced}</h3><p>{copy.existing}</p></div><a className="button" href={localePath(language, "/interactive/")}>{language === "ru" ? "Открыть лаборатории" : "Відкрити лабораторії"} →</a></aside>
+    <aside className="micro-advanced"><div><h3>{copy.advanced}</h3><p>{copy.existing}</p></div><a className="button" href={localePath(language, "/interactive/")}>{language==="en"?"Open laboratories":language === "ru" ? "Открыть лаборатории" : "Відкрити лабораторії"} →</a></aside>
   </section></fieldset>;
 });

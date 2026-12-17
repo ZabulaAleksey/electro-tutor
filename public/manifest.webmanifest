@@ -48,9 +48,9 @@
   ],
   "shortcuts": [
     {
-      "name": "Все темы",
-      "short_name": "Темы",
-      "url": "ru/topics/"
+      "name": "Интерактивная доска",
+      "short_name": "Доска",
+      "url": "ru/board/"
     },
     {
       "name": "Интерактив",

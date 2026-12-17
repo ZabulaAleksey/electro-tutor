@@ -29,7 +29,10 @@ describe("Staging First", () => {
       expect((await load(path, auth + "!")).status).toBe(401);
       expect((await load(path, auth, "GET", "")).status).toBe(401);
       const response = await load(path);
-      expect(await response.text()).toBe("stage");
+      if (path === "/") {
+        expect(response.status).toBe(302);
+        expect(response.headers.get("Location")).toBe(origin + "/en/");
+      } else expect(await response.text()).toBe("stage");
       expect(response.headers.get("Cache-Control")).toContain("no-store");
       expect(response.headers.get("X-Robots-Tag")).toContain("noindex");
     }

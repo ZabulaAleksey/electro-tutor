@@ -13,3 +13,10 @@
   .editorial-hero{grid-template-columns:minmax(0,1fr)}
   .editorial-hero-image{aspect-ratio:16/10;object-position:center}
 }
+
+[data-theme="dark"] .editorial-home {
+  --editorial-surface: #102135;
+  --editorial-ink: #f3f8ff;
+  --editorial-accent: #84e2cf;
+}
+[data-theme="dark"] .editorial-home p {color:#cedbea}

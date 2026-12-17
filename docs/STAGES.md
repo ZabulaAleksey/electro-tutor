@@ -1,13 +1,24 @@
 # Этапы Electro Tutor — active local track
 
-- Stage ID: ET-SF-01
+- Stage ID: ET-SF-02
+
+## ET-SF-02 — Публичная лаборатория и локализация
+
+- Status: partial
+- Goal: SF-05…08 в specs/features/pre-deploy-quality-gates.spec.md. База b11083c1 (ET-SF-01), восстановление из Git. Вне scope боевой выпуск.
+- DAG: аудит → allowlist и перенос mesh → удаление материалов → сборки и обход → браузер. Параллельно класс, перевод и SEO. Приёмка SHA и сверка Pages до и после закрытой выкладки обязательны.
+- E2E: от главной открыть каталог и доску, изменить расчёт и переключить язык, проверить сохранность. Для Staging дополнительно вход, полный каталог и звонок. Кандидат обязан отвергать скрытые пути.
+- Evidence: см. TESTING.md, ET-SF-02. Проверены локальные профили, в том числе 24 страницы кандидата, 159 локализованных путей закрытого профиля и состояние доски. Содержимое приложения и Worker после объединения каталога efdfb7ee и Access 58db168e совпадает с eccd5812. Production не публиковался.
+- Blockers: EN покрывает 28 из 39 лабораторных карточек. Остались 11 и дополнительные страницы без перевода. Не завершены проверки прав Jitsi, двусторонних медиа, эталона дизайна, всей визуальной матрицы и полной приёмки Production.
+- ET-ACCESS VERIFIED — SF-02a, вход владельца по One-time PIN. Защищённый Staging работает на версии 4d88abb5-640f-40c3-9a9f-57a8a73b8a89 из b7c1a854. [Откат](SECURITY.md#et-sf-01--закрытый-staging) на d1e192d6 с Basic сохранён.
+- ET-REF READY — приложить прежний экран для сравнения трёх вариантов. ET-MEDIA READY — после входа проверить приглашение, микрофон, камеру, двусторонний звук и видео, отключение, выход, повторное подключение, доску и доступ постороннего участника с двух устройств. Зафиксировать результат по каждому пункту до приёмки класса. ET-PROD CONDITIONAL — после приёмки отдельная команда с SHA для выпуска.
+- NEXT: ET-SF-02-EXPERIMENTS
 
 ## ET-SF-01 — Staging First
 
 - Status: verified
 - Scope и DAG — [SF-01…04](../specs/features/pre-deploy-quality-gates.spec.md). Снимок → изоляция → отдельные сборки → браузер и HTTP → интеграция в main. Публикация Production и развёртывание серверных сервисов за пределами этого этапа.
 - Evidence — [TESTING](TESTING.md#et-sf-01--staging-first), [реестр](../scripts/accepted-routes.json), [CI ветки 3d844178](https://github.com/ZabulaAleksey/electro-tutor/actions/runs/49521450507). Проверены системный DNS, Chrome, обнаружение Skill, изолированный backend и CI без публикации.
-- ET-ACCESS VERIFIED — SF-02a, вход владельца по One-time PIN. Защищённый Staging работает на версии 4d88abb5-640f-40c3-9a9f-57a8a73b8a89 из b7c1a854. [Откат](SECURITY.md#et-sf-01--закрытый-staging) на d1e192d6 с Basic сохранён. В main перенесены только авторизация, её проверки и выбор UK в E2E. Каталог и локализация ET-SF-02 остаются в feature/staging-catalog-i18n. Не заменять облачную сборку сборкой main до сверки состава страниц.
 - ET-SF-02-LANG-E2E VERIFIED — исходный прогон 13/13 на сборке с локализацией. [Проверки интеграции](TESTING.md#et-sf-01--staging-first).
 - Blockers: none
 - SF-INTEGRATE — владелец разрешил слияние feature/staging-first (3d844178) в main (ced9d20e) без выпуска. Контроль после слияния — [lab-eval на main](https://github.com/ZabulaAleksey/electro-tutor/actions/workflows/lab-eval.yml?query=branch%3Amain), неизменные Pages 24c03b0f и зеркало 8235102288. Публикующий pages.yml остаётся disabled_manually.

@@ -10,7 +10,7 @@ workflow и правила качества наследуются и здесь
 
 - Название продукта: ElectroTutor; репозиторий: `electro-tutor`. Исторические technical keys `potential-*` и compatibility `brand.name` сохраняются; видимая идентичность использует `brand.display`.
 - Astro 7 static site, React 19 islands, TypeScript, Content Collections/MDX.
-- Поддерживаемые языки: русский и украинский; route/data codes — `ru` и `uk`,
+- Языки основных страниц — `ru`, `uk`, `en` по SF-07. Для экспериментальных страниц проверяй доступные переводы,
   UI-метка украинского языка может быть `UA`.
 - Не редактируй вручную `dist/`, `.astro/`, `node_modules/` и `*.tsbuildinfo`.
 - Учебный материал публикуется парой RU/UK; не достраивай сомнительные формулы,

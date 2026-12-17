@@ -1,17 +1,19 @@
 ---
+import { experiments } from "../learning/experiment-routes";
+import routes from "../../scripts/accepted-routes.json";
 import DirectorySearch from "./DirectorySearch.astro";
 import TopicCover from "../catalogue/TopicCover";
 import { catalogueCategoryLabels, catalogueItems, showcaseLaboratories } from "../catalogue/catalog";
 import { scienceCatalog, type ScienceCategory } from "../science/models";
 import { localePath, withBasePath } from "../site-path";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 
-interface Props { language: Language; home?: boolean; micro?: boolean; ownHeading?: boolean }
+interface Props { language: LocaleCode; home?: boolean; micro?: boolean; ownHeading?: boolean }
 const { language, home = false, micro = false, ownHeading = true } = Astro.props;
 const ru = language === "ru";
-const title = micro ? (ru ? "Микролаборатории" : "Мікролабораторії") : (ru ? "Лаборатории" : "Лабораторії");
-const launch = ru ? "Запустить" : "Запустити";
-const scienceLabels: Record<ScienceCategory, Record<Language, string>> = {
+const title = language === "en" ? "Laboratories" : micro ? (ru ? "Микролаборатории" : "Мікролабораторії") : (ru ? "Лаборатории" : "Лабораторії");
+const launch = language === "en" ? "Launch" : ru ? "Запустить" : "Запустити";
+const scienceLabels: Record<ScienceCategory, Record<Exclude<LocaleCode, "en">, string>> = {
   math: { ru: "Математика", uk: "Математика" },
   mechanics: { ru: "Механика", uk: "Механіка" },
   fluids: { ru: "Жидкости", uk: "Рідини" },
@@ -20,7 +22,27 @@ const scienceLabels: Record<ScienceCategory, Record<Language, string>> = {
   optics: { ru: "Оптика", uk: "Оптика" },
 };
 const scienceGroups = new Map(scienceCatalog.map(lab => [`science:${lab.id}`, lab.category]));
+const englishCards: Record<string, {title:string; description:string; subject:string}> = {
+  "advanced:star-neutral": { title: "Unbalanced star connection", description: "Compare phasors with and without a neutral conductor.", subject: "Three-phase circuits" },
+  "advanced:circular-diagram": { title: "Circle diagram", description: "Plot the input current locus of a two-port network.", subject: "AC circuits" },
+};
+if (import.meta.env.PUBLIC_STAGING === "true" && language === "en") {
+  const subjects = {
+    dc: "DC circuits", ac: "AC circuits", three: "Three-phase circuits", transient: "Transients",
+    electronics: "Electronics", control: "Control systems", drive: "Electric drives", waves: "Waves",
+    math: "Mathematics", mechanics: "Mechanics", fluids: "Fluid mechanics", thermo: "Thermodynamics", optics: "Optics",
+  };
+  for (const entry of experiments) {
+    englishCards[entry.family + ":" + entry.model.id] = {
+      title: entry.model.title.en,
+      description: entry.family === "micro" ? entry.model.assumption.en : entry.model.description.en,
+      subject: subjects[entry.model.category],
+    };
+  }
+}
+const locale = language === "en" ? "ru" : language;
 const entries = (home ? showcaseLaboratories : catalogueItems)
+  .filter(lab => (import.meta.env.PUBLIC_STAGING === "true" && (language !== "en" || Object.hasOwn(englishCards, lab.id))) || routes.paired.includes(lab.href))
   .filter(lab => lab.available && (!micro || lab.source !== "advanced"))
   .map((lab, index) => {
     const scienceGroup = scienceGroups.get(lab.id);
@@ -29,10 +51,10 @@ const entries = (home ? showcaseLaboratories : catalogueItems)
       lab,
       number: String(index + 1).padStart(2, "0"),
       filter: scienceGroup && scienceGroup !== "waves" ? scienceGroup : subject,
-      label: scienceGroup ? scienceLabels[scienceGroup][language] : catalogueCategoryLabels[subject][language],
+      label: language === "en" ? englishCards[lab.id].subject : scienceGroup ? scienceLabels[scienceGroup][locale] : catalogueCategoryLabels[subject][locale],
     };
   })
-  .filter(({ lab }) => lab.languages === undefined || lab.languages.includes(language));
+  .filter(({ lab }) => lab.languages === undefined || lab.languages.includes(locale));
 const categories = [...new Map(entries.map(({ filter, label }) => [filter, label]))]
   .sort(([, left], [, right]) => left.localeCompare(right, language))
   .map(([id, label]) => ({ id, label }));
@@ -43,27 +65,29 @@ const categories = [...new Map(entries.map(({ filter, label }) => [filter, label
   <ul class="directory-grid" data-directory-group>
     {entries.map(({ lab, number, filter, label }, index) => {
       const href = localePath(language, lab.href);
-      const featuredTitle = showcaseLaboratories.find(featured => featured.id === lab.id)?.title[language];
-      const alias = [lab.id, lab.description?.[language], featuredTitle].filter(Boolean).join(" ");
+      const name = language === "en" ? englishCards[lab.id].title : lab.title[locale];
+      const description = language === "en" ? englishCards[lab.id].description : lab.description?.[locale];
+      const featuredTitle = language === "en" ? name : showcaseLaboratories.find(featured => featured.id === lab.id)?.title[locale];
+      const alias = [lab.id, description, featuredTitle].filter(Boolean).join(" ");
       const labKey = lab.id.replace(":", "-");
       const image = `/lab-illustrations/${labKey}`;
       const titleId = `lab-${labKey}-title`;
       const fragmentId = micro ? lab.id.replace(":", "=") : undefined;
       return <li class="directory-card lab-directory-card"
-        data-directory-entry data-directory-search-text={lab.title[language]} data-directory-alias={alias} data-directory-category={filter}>
+        data-directory-entry data-directory-search-text={name} data-directory-alias={alias} data-directory-category={filter}>
         <a class="lab-directory-card-link" id={fragmentId} href={href} data-registered-content={href}
           data-lab-card={home ? undefined : lab.id} aria-labelledby={titleId}>
           {home ? <>
             <div aria-hidden="true"><TopicCover kind={lab.visual} /></div>
-            <h3 id={titleId}>{lab.title[language]}</h3>
-            {lab.description && <p id={`lab-${labKey}-description`}>{lab.description[language]}</p>}
+            <h3 id={titleId}>{name}</h3>
+            {lab.description && <p id={`lab-${labKey}-description`}>{description}</p>}
           </> : <>
             <div class="lab-card-subject"><span>{number}</span><span>{label}</span></div>
             <img class="lab-card-illustration" src={withBasePath(`${image}-384.webp`)}
               srcset={`${withBasePath(`${image}-384.webp`)} 384w, ${withBasePath(`${image}-768.webp`)} 768w`}
               sizes="(min-width: 1500px) 23vw, (min-width: 1100px) 30vw, (min-width: 700px) 46vw, 94vw"
               width="384" height="216" loading={index === 0 ? "eager" : "lazy"} decoding="async" alt="" />
-            <h3 id={titleId}>{lab.title[language]}</h3>
+            <h3 id={titleId}>{name}</h3>
             <span class="lab-card-action" aria-hidden="true"><span>{launch}</span><span>↗</span></span>
           </>}
         </a>

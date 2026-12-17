@@ -6,7 +6,7 @@ test("interactive menu opens the RU/UK star lab", async ({ page }) => {
   await expect(page).toHaveURL(/\/ru\/interactive\/star-neutral\//);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Несимметричная звезда");
   await expect(page.locator(".star-results tbody tr")).toHaveCount(11);
-  await page.locator(".language-switcher__trigger").click(); await page.locator("a[data-language-link]").click();
+  await page.locator(".language-switcher__trigger").click(); await page.locator('a[data-language-link][data-language-option="uk"]').click();
   await expect(page).toHaveURL(/\/uk\/interactive\/star-neutral\//);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Несиметрична зірка");
 });

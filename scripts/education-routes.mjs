@@ -6,7 +6,7 @@ const learningPages = [
   "interactive", "interactive/beam", "interactive/circuit-editor", "interactive/circuit-editor/topology", "interactive/circular-diagram", "interactive/fourier", "interactive/fourier/bases", "interactive/fourier/polygon-motion", "interactive/reactive-two-port", "interactive/reactive-two-port-graph", "interactive/reactive-two-port-graph/experiment", "interactive/power-system",
   "interactive/star-neutral", "interactive/three-phase-sequences", "interactive/transmission-line", "interactive/transmission-line/experiment", "interactive/transmission-line-reference", "interactive/transmission-line-steady", "interactive/transmission-line-steady/experiment", "interactive/transmission-line-variable",
   "interactive/experiments/[family]/[slug]", "board", "engineering-board", "micro-labs",
-  "showcase", "solutions", "tools",
+  "showcase", "tools",
 ];
 
 export const restrictedEducationPaths = [
@@ -25,7 +25,9 @@ export function educationRestrictedEdgePaths(base) {
 export function educationEdgeRoutes(base = "/") {
   return {
     version: 1,
-    include: [...educationRestrictedEdgePaths(base), ...searchMetadataPaths.map(path => publicPath(path, base))],
+    include: [...new Set(routes.paired.flatMap(path => path === "/" ? [base] :
+      [publicPath(path, base), publicPath(path.slice(0, -1), base)])),
+      ...educationRestrictedEdgePaths(base), ...searchMetadataPaths.map(path => publicPath(path, base))],
     exclude: [],
   };
 }
@@ -37,15 +39,11 @@ export const educationRoutesIntegration = {
       const entries = [
         ["/", "index"],
         ["/[lang]", "[lang]/index"],
-        ...learningPages.map(page => [`/[lang]/${page}`, `[lang]/${page}`]),
-        ["/[lang]/topics", "[lang]/topics/index"],
-        ["/[lang]/topics/[section]/[slug]", "[lang]/topics/[section]/[slug]"],
-        ...["examples", "lab"].map(page => {
-          const path = `ru/topics/dc/mesh-current-method/${page}`;
-          return [`/${path}`, `${path}/index`];
-        }),
+        ...learningPages.filter(page => process.env.PUBLIC_STAGING === "true" || routes.paired.includes("/" + page + "/"))
+          .map(page => [`/[lang]/${page}`, `[lang]/${page}`]),
       ];
       if (process.env.PUBLIC_STAGING === "true") {
+        entries.push(["/ru/interactive/mesh-current", "ru/interactive/mesh-current"]);
         for (const page of routes.stagingOnly) {
           entries.push([`/[lang]/${page}`, `[lang]/${page}` + (page === "lesson" ? "/index" : "")]);
         }

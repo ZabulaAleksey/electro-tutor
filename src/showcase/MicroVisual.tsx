@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 import type { MicroLab } from "./micro-catalog";
 import { microCopy } from "./micro-catalog";
 import type { MicroModel } from "./micro-models";
@@ -8,7 +8,7 @@ import EngineeringPlot from "../engineering/EngineeringPlot";
 import { ResistorGlyph, CapacitorGlyph, DiodeGlyph, SourceGlyph, InductorGlyph, MotorGlyph } from "../engineering/symbols";
 
 /** Neutral schematic symbols; colour reserved for selected measurements. */
-export function CircuitView({ lab, a, b, language }: { lab: MicroLab; a: number; b: number; language: Language }) {
+export function CircuitView({ lab, a, b, language }: { lab: MicroLab; a: number; b: number; language: LocaleCode }) {
   const n=(v:number,digits=2)=>formatEngineeringNumber(v,language,{maximumFractionDigits:digits});
   const kind = lab.model, id = useId().replace(/:/g, ""), arrow = `micro-arrow-${id}`;
   const capacitor = kind === "charge" || kind === "discharge" || kind === "filter";
@@ -33,7 +33,7 @@ export function CircuitView({ lab, a, b, language }: { lab: MicroLab; a: number;
   </svg>;
 }
 
-export function LivePlot({ view, language, paper = false }: { view: MicroModel; language: Language; paper?:boolean }) {
+export function LivePlot({ view, language, paper = false }: { view: MicroModel; language: LocaleCode; paper?:boolean }) {
   const copy=microCopy[language];
   const label=view.plot.xLabel.startsWith("f,")?(view.plot.yLabel.startsWith("|H|")?"fc":"f₀"):view.plot.yLabel.startsWith("P")?"Pmax":copy.characteristic;
   const tau=view.metrics.find(m=>m.label==="τ")?.value;

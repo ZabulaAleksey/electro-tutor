@@ -154,6 +154,12 @@ export function loadJitsiConstructor(
 
     if (!script) {
       script = document.createElement("script");
+      if (scriptUrl === "https://meet.jit.si/external_api.js") {
+        // Review the provider release before updating this digest.
+        script.crossOrigin = "anonymous";
+        script.referrerPolicy = "no-referrer";
+        script.integrity = "sha384-idHY5DJeXOKcoLBH+GQ78nacmeofq9LSuMd7aVnmrTEoshqms8HzdeJvZoi8/TnN";
+      }
       script.src = scriptUrl;
       script.async = true;
       script.dataset.jitsiApi = "true";

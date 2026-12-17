@@ -5,7 +5,7 @@ const canonicalDefaults =
 
 test("versioned share state is canonical and survives reload", async ({ page }) => {
   await page.goto(
-    "/ru/interactive/?phi=-20&v=1&r=50&zm=12&i0m=2.75&i0a=10&ikm=9&ika=-40&za=15#shared",
+    "/ru/interactive/circular-diagram/?phi=-20&v=1&r=50&zm=12&i0m=2.75&i0a=10&ikm=9&ika=-40&za=15#shared",
   );
 
   await expect(page.locator(".circle-controls fieldset").first().getByRole("spinbutton").first())
@@ -19,7 +19,7 @@ test("versioned share state is canonical and survives reload", async ({ page }) 
 });
 
 test("invalid and duplicate state recover safely with a visible notice", async ({ page }) => {
-  await page.goto("/uk/interactive/?v=1&i0m=Infinity&i0m=2&r=-5#unsafe");
+  await page.goto("/uk/interactive/circular-diagram/?v=1&i0m=Infinity&i0m=2&r=-5#unsafe");
 
   await expect(page.getByRole("status")).toContainText("безпечні початкові значення");
   await expect(page.locator(".circle-controls fieldset").first().getByRole("spinbutton").first())
@@ -29,7 +29,7 @@ test("invalid and duplicate state recover safely with a visible notice", async (
 });
 
 test("numeric commits create history and back-forward restore UI", async ({ page }) => {
-  await page.goto(`/ru/interactive/?${canonicalDefaults}`);
+  await page.goto(`/ru/interactive/circular-diagram/?${canonicalDefaults}`);
   const magnitude = page.locator(".circle-controls fieldset").first().getByRole("spinbutton").first();
 
   await magnitude.fill("3.5");
@@ -46,14 +46,14 @@ test("numeric commits create history and back-forward restore UI", async ({ page
 });
 
 test("range updates replace the current URL and language switch preserves it", async ({ page }) => {
-  await page.goto("/ru/interactive/?i0m=2.75&r=50#state-vector");
+  await page.goto("/ru/interactive/circular-diagram/?i0m=2.75&r=50#state-vector");
   const slider = page.getByRole("slider");
 
   await slider.fill("60");
   await expect.poll(() => new URL(page.url()).searchParams.get("r")).toBe("60");
-  await page.locator(".language-switcher__trigger").click(); await page.locator("a[data-language-link]").click();
+  await page.locator(".language-switcher__trigger").click(); await page.locator('a[data-language-link][data-language-option="uk"]').click();
 
-  await expect(page).toHaveURL(/\/uk\/interactive\//);
+  await expect(page).toHaveURL(/\/uk\/interactive\/circular-diagram\//);
   expect(new URL(page.url()).searchParams.get("v")).toBe("1");
   expect(new URL(page.url()).searchParams.get("r")).toBe("60");
   expect(new URL(page.url()).hash).toBe("#state-vector");

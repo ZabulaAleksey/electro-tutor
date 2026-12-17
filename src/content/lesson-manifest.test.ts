@@ -1,10 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { InteractiveKey } from "./interactive-contract";
 import { parseLessonContractEntry } from "./lesson-contract-file";
-import type { LessonContractEntry, LessonLanguage } from "./lesson-contract";
+import type { LessonContractEntry } from "./lesson-contract";
 import {
   createPublishedLessonManifest,
   lessonHref,
@@ -36,6 +36,7 @@ function source(
 }
 
 function lessonFiles(directory: string): string[] {
+  if (!existsSync(directory)) return [];
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const filePath = join(directory, entry.name);
     if (entry.isDirectory()) {
@@ -191,35 +192,10 @@ describe("published lesson manifest", () => {
     );
   });
 
-  it("builds the expected manifest from the actual repository lessons", () => {
+  it("does not publish retired textbook entries", () => {
     const manifest = createPublishedLessonManifest(
       lessonFiles(lessonsDirectory).map(actualLessonSource),
     );
-
-    expect(manifest).toHaveLength(2);
-    expect(
-      manifest.map(({ language, section, slug, href, interactive }) => ({
-        language,
-        section,
-        slug,
-        href,
-        interactive,
-      })),
-    ).toEqual([
-      {
-        language: "ru" as LessonLanguage,
-        section: "dc",
-        slug: "mesh-current-method",
-        href: "/ru/topics/dc/mesh-current-method/",
-        interactive: "mesh-lesson",
-      },
-      {
-        language: "uk" as LessonLanguage,
-        section: "dc",
-        slug: "mesh-current-method",
-        href: "/uk/topics/dc/mesh-current-method/",
-        interactive: "mesh-lesson",
-      },
-    ]);
+    expect(manifest).toEqual([]);
   });
 });

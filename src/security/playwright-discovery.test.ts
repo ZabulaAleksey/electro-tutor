@@ -62,8 +62,8 @@ describe("actual Playwright discovery transport contract", () => {
     it(`${label}: preserves every logical case exactly once across transports`, () => {
       const baseline = discover(config, false, education);
       const remote = discover(config, true, education);
-      // ET-CG includes the standalone and embedded editor migrations.
-      expect(baseline.length).toBe(label === "root" ? 445 : label === "education" ? 447 : 33);
+      // ET-SF-02 adds three EN smoke cases and one staging WASM case.
+      expect(baseline.length).toBe(label === "root" ? 449 : label === "education" ? 451 : 33);
       expect(new Set(baseline.map(test => test.key)).size).toBe(baseline.length);
       expect(new Set(remote.map(test => test.key)).size).toBe(remote.length);
       expect(remote.map(test => test.key).sort()).toEqual(baseline.map(test => test.key).sort());

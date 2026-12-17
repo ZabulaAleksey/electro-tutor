@@ -22,24 +22,11 @@ function captureRuntimeErrors(page: Page) {
   return errors;
 }
 
-const routes = [
-  { language: "ru", surface: "home", path: "/ru/", proof: "main h1:visible" },
-  { language: "uk", surface: "home", path: "/uk/", proof: "main h1:visible" },
-  { language: "ru", surface: "catalog", path: "/ru/topics/", proof: ".catalog-page h1" },
-  { language: "uk", surface: "catalog", path: "/uk/topics/", proof: ".catalog-page h1" },
-  {
-    language: "ru",
-    surface: "lesson",
-    path: "/ru/topics/dc/mesh-current-method/",
-    proof: ".lesson-page h1",
-  },
-  {
-    language: "uk",
-    surface: "lesson",
-    path: "/uk/topics/dc/mesh-current-method/",
-    proof: ".lesson-page h1",
-  },
-] as const;
+const routes = ["ru", "uk", "en"].flatMap(language => [
+  { language, surface: "home", path: '/'+language+'/', proof: "main h1:visible" },
+  { language, surface: "catalog", path: '/'+language+'/interactive/', proof: "main h1:visible" },
+  { language, surface: "lab", path: '/'+language+'/interactive/star-neutral/', proof: ".star-results" },
+]);
 
 for (const route of routes) {
   test(`${route.language.toUpperCase()} ${route.surface} renders without runtime errors`, async ({ page }) => {
@@ -51,16 +38,17 @@ for (const route of routes) {
     await expect(page.locator("html")).toHaveAttribute("lang", route.language);
     await expect(page.locator(route.proof)).toBeVisible();
     await expect(page.locator("main")).not.toBeEmpty();
-    if (route.surface === "lesson" && route.language === "uk") {
-      const levelButtons = page.locator(".level-picker button");
-      await expect(levelButtons).toHaveCount(3);
-      await levelButtons.nth(2).click();
-      await expect(levelButtons.nth(2)).toHaveClass(/selected/);
-      await expect(levelButtons.nth(1)).not.toHaveClass(/selected/);
+    if (route.surface === "catalog") {
+      for (const lab of ["star-neutral", "circular-diagram"]) {
+        await expect(page.locator('main a[href$="/'+route.language+'/interactive/'+lab+'/"]')).toBeVisible();
+      }
     }
-    if (route.surface === "lesson" && route.language === "ru") {
-      await expect(page.locator(".level-picker")).toHaveCount(0);
-      await expect(page.locator("#step-5")).toContainText("Типичные ошибки");
+    if (route.surface === "lab") {
+      const rows = page.locator(".star-results tbody tr");
+      await expect(rows).toHaveCount(11);
+      const current = await rows.nth(4).innerText();
+      await page.getByRole("spinbutton", { name: "R, Ω", exact: true }).first().fill("30");
+      await expect.poll(() => rows.nth(4).innerText()).not.toBe(current);
     }
     expect(runtimeErrors).toEqual([]);
   });
@@ -68,7 +56,7 @@ for (const route of routes) {
 
 test("interactive query state is restored and survives a language switch", async ({ page }) => {
   const runtimeErrors = captureRuntimeErrors(page);
-  await page.goto("/ru/interactive/?i0m=2.75&r=50#state-vector");
+  await page.goto("/ru/interactive/circular-diagram/?i0m=2.75&r=50#state-vector");
 
   const idleMagnitude = page
     .locator(".circle-controls fieldset")
@@ -87,11 +75,11 @@ test("interactive query state is restored and survives a language switch", async
     .toBe("25");
 
   const source = new URL(page.url());
-  await page.locator(".language-switcher__trigger").click(); await page.locator("a[data-language-link]").click();
-  await expect(page).toHaveURL(/\/uk\/interactive\//);
+  await page.locator(".language-switcher__trigger").click(); await page.locator('a[data-language-link][data-language-option="uk"]').click();
+  await expect(page).toHaveURL(/\/uk\/interactive\/circular-diagram\//);
 
   const target = new URL(page.url());
-  expect(target.pathname).toBe("/uk/interactive/");
+  expect(target.pathname).toBe("/uk/interactive/circular-diagram/");
   expect(target.search).toBe(source.search);
   expect(target.hash).toBe(source.hash);
   await expect(page.locator("html")).toHaveAttribute("lang", "uk");

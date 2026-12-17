@@ -1,7 +1,7 @@
 import { complexPlanePoint } from "../engineering/geometry";
 import { engineeringAxis } from "../engineering/scale";
 import { formatEngineeringNumber } from "../engineering/format";
-import type { Language } from "../types";
+import type { LocaleCode } from "../types";
 import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { complexMagnitude, type Complex } from "../models/circular-diagram";
 import { LINE_PAIRS, MAX_INPUT, PHASES, type Phase, type PhaseValues, type StarResult } from "../models/star-neutral";
@@ -14,7 +14,7 @@ const zOrigin = { x: 250, y: 250 };
 const width = 420;
 const halfHeight = 166;
 
-function ZAxes({ pixels, language }: { pixels: number; language: Language }) {
+function ZAxes({ pixels, language }: { pixels: number; language: LocaleCode }) {
   const limit = width / pixels;
   const { step, ticks } = engineeringAxis(0, limit, { targetTicks: 6 });
   const xTicks = ticks.filter(t => t > 0 && t <= limit);
@@ -42,7 +42,7 @@ type Gesture = {
 };
 
 export function ImpedancePlane({ phases, neutral, onChange, copy, language, toggle, children }: {
-  language: Language; phases: PhaseValues; neutral: Complex | null; copy: Copy;
+  language: LocaleCode; phases: PhaseValues; neutral: Complex | null; copy: Copy;
   onChange: (key: ImpedanceKey, value: Complex) => void; toggle: ReactNode; children: ReactNode;
 }) {
   const svg = useRef<SVGSVGElement>(null);
@@ -137,7 +137,7 @@ function placeLabel(occupied: Box[], candidates: Point[], label: string) {
   return best;
 }
 
-export function StarVectorDiagram({ result, copy, language }: { result: StarResult; copy: Copy; language: Language }) {
+export function StarVectorDiagram({ result, copy, language }: { result: StarResult; copy: Copy; language: LocaleCode }) {
   const origin = { x: 0, y: 0 };
   const maxVoltage = Math.max(1e-12, ...Object.values(result.sources).map(complexMagnitude), complexMagnitude(result.displacement));
   const maxCurrent = Math.max(1e-12, ...Object.values(result.currents).map(complexMagnitude), complexMagnitude(result.neutralCurrent));
@@ -214,8 +214,8 @@ export function StarVectorDiagram({ result, copy, language }: { result: StarResu
       </g>)}
     </svg>
     <div className="star-scales">{[[copy.voltageScale, voltageScale, "V"], [copy.currentScale, currentScale, "A"]].map(([label, scale, unit]) =>
-      <span key={label}>{label}: {formatEngineeringNumber(40 / (Number(scale) * fit), language)} {unit} / {language === "ru" ? "клетку" : "клітинку"}</span>)}</div>
-    <p className="star-hint">{language === "ru"
+      <span key={label}>{label}: {formatEngineeringNumber(40 / (Number(scale) * fit), language)} {unit} / {language === "en" ? "division" : language === "ru" ? "клетку" : "клітинку"}</span>)}</div>
+    <p className="star-hint">{language === "en" ? "N is the source neutral and n is the load neutral." : language === "ru"
       ? "N — нейтраль источника, n — нейтраль нагрузки."
       : "N — нейтраль джерела, n — нейтраль навантаження."}</p>
     <div className="star-legend">

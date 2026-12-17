@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import type FixtureData from "../../src/models/mesh-reference.json";
 const fixtures: typeof FixtureData = JSON.parse(readFileSync(new URL("../../src/models/mesh-reference.json", import.meta.url), "utf8"));
-const route = "/ru/topics/dc/mesh-current-method/lab/";
+const route = "/ru/interactive/mesh-current/";
 function verifyDisplayedNumber(text: string, value: number, unit: string) {
   expect(text).toMatch(new RegExp(`^-?(?:0|[1-9]\\d*)(?:,\\d{0,2}[1-9])? ${unit}$`));
   expect(Math.abs(Number(text.split(" ")[0].replace(",", ".")) - value)).toBeLessThanOrEqual(0.000500000001);
@@ -32,10 +32,16 @@ for (const example of [1, 2, 3, 4]) test(`RUN3D real browser example${example}: 
   }
   await page.getByRole("button", { name: "Сброс параметров", exact: true }).click(); await readings(page, fixtures.find(v => v.name === `example${example}-published`)!); expect(errors).toEqual([]);
 });
-test("RUN3D textbook→examples→lab keeps the selected example and returns to its solution", async ({ page }) => {
-  await page.goto("/ru/topics/dc/mesh-current-method/"); await page.getByRole("link", { name: "Перейти к подробным примерам решений →", exact: true }).click(); await page.getByRole("link", { name: "Открыть в лаборатории пример 4 →", exact: true }).click();
+test("RUN3D catalog opens the lab, preserves example 4 and returns to the catalog", async ({ page, request }) => {
+  expect((await request.get("/ru/topics/dc/mesh-current-method/lab/", { maxRedirects: 0 })).status()).toBe(404);
+  await page.goto("/ru/interactive/");
+  await page.locator('main a[href="' + route + '"]').click();
+  await expect(page.locator(".mesh-lab")).toHaveAttribute("data-ready", "true");
+  await page.getByTestId("preset").selectOption("4");
   await expect(page.getByTestId("preset")).toHaveValue("4"); await expect(page.getByTestId("mesh-1")).toHaveText("2,667 A"); await page.reload(); await expect(page.getByTestId("preset")).toHaveValue("4");
-  await page.getByRole("link", { name: "Исходный пример №4 ↗", exact: true }).click(); await expect(page).toHaveURL(/examples\/#example-4$/); await expect(page.locator("#example-4 h2")).toBeInViewport();
+  await page.getByRole("link", { name: "← Лаборатории", exact: true }).click();
+  await expect(page).toHaveURL(/\/ru\/interactive\/$/);
+  await expect(page.locator('main a[href="' + route + '"]')).toBeVisible();
 });
 test("RUN3D source reversal updates physical polarity/current direction and signed source power", async ({ page }) => {
   await ready(page, 2); await expect(page.getByTestId("branch-3")).toHaveText("-3,6 A"); await edit(page, "E2", 24); await page.getByTestId("reverse").click(); await expect(page.getByTestId("parameter-value")).toHaveValue("-24"); await expect(page.locator('[data-element="E2"] text').first()).toHaveText("−"); await expect(page.getByTestId("mesh-2")).toHaveText("6 A");

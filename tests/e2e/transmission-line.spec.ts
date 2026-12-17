@@ -15,7 +15,7 @@ test('dedicated circular page restores query state and survives reload and local
   await page.goto('/ru/interactive/circular-diagram/?i0m=2.75&r=50#diagram');
   const input=page.locator('.circle-controls fieldset').first().getByRole('spinbutton').first();
   await expect(input).toHaveValue('2.75');await page.reload();await expect(input).toHaveValue('2.75');
-  await page.locator(".language-switcher__trigger").click(); await page.locator('a[data-language-link]').click();await expect(page).toHaveURL(/\/uk\/interactive\/circular-diagram\//);
+  await page.locator(".language-switcher__trigger").click(); await page.locator('a[data-language-link][data-language-option="uk"]').click();await expect(page).toHaveURL(/\/uk\/interactive\/circular-diagram\//);
   expect(new URL(page.url()).searchParams.get('i0m')).toBe('2.75');expect(new URL(page.url()).hash).toBe('#diagram');
 });
 
@@ -51,4 +51,30 @@ test('ideal source reflects the returning open-load wave for another round trip'
   expect(first.diagnostics[D.loadVoltage]).toBeGreaterThan(150);expect(second.diagnostics[D.loadVoltage]).toBeLessThan(50);
   expect(second.diagnostics[D.sourceVoltage]).toBe(100);
   expect(matched.diagnostics[D.loadVoltage]).toBeGreaterThan(80);expect(matched.diagnostics[D.loadVoltage]).toBeLessThan(120);
+});
+
+test("UK staging WASM recovers after network loss and reload", async ({ page, context }) => {
+  await page.goto("/uk/interactive/transmission-line/");
+  const surface = page.locator("[data-network-lab]");
+  await expect(surface).toHaveAttribute("data-calculation-ready", "true");
+  await expect(page.locator(".network-plot-grid [data-engineering-plot]")).toHaveCount(4);
+  await page.locator("[data-network-canvas]").getByRole("button",{name:"Джерело",exact:true}).press("Enter");
+  await page.getByRole("spinbutton", { name: "E, V", exact: true }).fill("120");
+  await expect(surface).toHaveAttribute("data-calculation-ready", "true");
+  await page.reload();
+  await expect(surface).toHaveAttribute("data-calculation-ready", "true");
+  await context.setOffline(true);
+  await page.locator("[data-network-canvas]").getByRole("button", { name: "Джерело", exact: true }).press("Enter");
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  const failed = page.waitForEvent("requestfailed", request => /\/network\.worker-[^/]+\.js$/.test(request.url()));
+  await page.getByRole("spinbutton", { name: "E, V", exact: true }).fill("125");
+  expect((await failed).failure()?.errorText).toMatch(/^net::ERR_(ABORTED|INTERNET_DISCONNECTED)$/);
+  await expect(surface).toHaveAttribute("data-calculation-ready", "false");
+  await context.setOffline(false);
+  await page.reload();
+  await expect(surface).toHaveAttribute("data-calculation-ready", "true");
+  await page.locator("[data-network-canvas]").getByRole("button", { name: "Джерело", exact: true }).press("Enter");
+  await page.getByRole("spinbutton", { name: "E, V", exact: true }).fill("130");
+  await expect(surface).toHaveAttribute("data-calculation-ready", "true");
+  await expect(page.locator(".network-plot-grid [data-engineering-plot]")).toHaveCount(4);
 });
